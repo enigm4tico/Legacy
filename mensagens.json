@@ -1,0 +1,12 @@
+{
+    "flappy_recorde": "{nome} fez {pontos} pontos no Flappy DJ! Novo recorde pessoal ({pos}º no ranking)",
+    "r21_vitoria": "{nome} fez 21 e venceu! Agora tem {vitorias} no 21 ({pos}º no ranking)",
+    "mem_recorde": "{nome} terminou a Memória em {tempo}, novo recorde pessoal ({pos}º no ranking)",
+    "anm_recorde": "{nome} fez {tempo} no Animales modo {modo}, novo recorde pessoal ({pos}º no modo {modo})",
+    "sin_online": "{nome} venceu uma partida de Sinuca online! {vitorias} online ({pos}º)",
+    "sin_cpu": "{nome} venceu a CPU na Sinuca! {vitorias} contra a CPU ({pos}º)",
+    "bmb_pontos": "{nome} fez {delta} pontos no Bomber! Total: {total} ({pos}º no ranking)",
+    "bmb_pontos_vitoria": "{nome} venceu no Bomber e fez {delta} pontos! Total: {total} ({pos}º no ranking)",
+    "bmb_vitoria": "{nome} venceu uma partida no Bomber! ({pos}º no ranking)",
+    "snk_vitoria": "{nome} venceu no Snake Vibe! {vitorias} ({pos}º no ranking)"
+}

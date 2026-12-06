@@ -1,0 +1,16 @@
+# Logs
+logs/*
+!logs/.gitignore
+*.log
+
+# Cache / login salvo
+cache/
+
+# Variáveis com senha e API key: NUNCA suba para o GitHub
+.env
+
+# Node
+node_modules/
+
+# Banco local
+*.db

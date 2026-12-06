@@ -1,0 +1,3307 @@
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// src/config.js
+import { mkdirSync } from "fs";
+import path from "path";
+function ensureDirs() {
+  mkdirSync(CACHE_DIR, { recursive: true });
+  mkdirSync("./logs", { recursive: true });
+}
+function envList(name, fallback = []) {
+  const raw = (process.env[name] || "").trim();
+  if (!raw) return fallback;
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.map(Number).filter((n) => !Number.isNaN(n)) : fallback;
+  } catch {
+    return raw.replace(/[\[\]]/g, "").split(",").map((s) => Number(s.trim())).filter((n) => n && !Number.isNaN(n));
+  }
+}
+function envBool(name, fallback = false) {
+  const raw = (process.env[name] || "").trim().toLowerCase();
+  if (!raw) return fallback;
+  return ["1", "true", "on", "sim", "yes"].includes(raw);
+}
+var DATA_DIR, CACHE_DIR, LOGIN_FILE, DB_FILE;
+var init_config = __esm({
+  "src/config.js"() {
+    DATA_DIR = path.resolve(process.env.DATA_DIR || ".");
+    CACHE_DIR = path.join(DATA_DIR, "cache");
+    LOGIN_FILE = path.join(CACHE_DIR, "login.json");
+    DB_FILE = path.join(DATA_DIR, "database.db");
+  }
+});
+
+// src/core/Database.js
+var Database_exports = {};
+__export(Database_exports, {
+  sequelize: () => sequelize
+});
+import { Sequelize } from "sequelize";
+var sequelize;
+var init_Database = __esm({
+  "src/core/Database.js"() {
+    init_config();
+    sequelize = new Sequelize({
+      dialect: "sqlite",
+      storage: DB_FILE,
+      logging: false
+    });
+  }
+});
+
+// src/services/logger.js
+import { createLogger, format, transports } from "winston";
+function setupLogger() {
+  const logPackets = envBool("LOG_PACKETS", false);
+  const out = [new transports.Console()];
+  if (envBool("LOG_FILE", false)) out.push(new transports.File({ filename: "./logs/app.log", maxsize: 5e6, maxFiles: 2 }));
+  const logger = createLogger({
+    format: format.combine(
+      format.timestamp({ format: "DD-MM-YYYY HH:mm:ss" }),
+      format.printf(({ timestamp, message }) => `[${timestamp}]: ${redact(message)}`)
+    ),
+    transports: out
+  });
+  const info = logger.info.bind(logger);
+  logger.info = (msg, ...rest) => {
+    if (!logPackets && typeof msg === "string" && (msg.startsWith("<< ") || msg.startsWith(">> "))) return logger;
+    return info(msg, ...rest);
+  };
+  return logger;
+}
+var SECRET_ATTRS, redact;
+var init_logger = __esm({
+  "src/services/logger.js"() {
+    init_config();
+    SECRET_ATTRS = /\b(a|k|k1|k2|k3|p|pw|apikey)="[^"]*"/g;
+    redact = (msg) => String(msg).replace(SECRET_ATTRS, '$1="***"');
+  }
+});
+
+// src/services/state.js
+var BotState;
+var init_state = __esm({
+  "src/services/state.js"() {
+    init_config();
+    BotState = class {
+      constructor() {
+        this.ws = null;
+        this.isLoggingIn = false;
+        this.isConnected = false;
+        this.chatInfo = {};
+        this.badwords = [];
+        this.loginInfo = {};
+        this.settings = {};
+        this.commands = {};
+        this.usersFlood = {};
+        this.users = /* @__PURE__ */ new Map();
+        this.userKicks = /* @__PURE__ */ new Map();
+        this.lastMessageUserId = null;
+        this.lastMessageTimestamp = 0;
+        this.envData = {
+          username: process.env.BOT_USER,
+          apiKey: process.env.BOT_APIKEY,
+          chat: process.env.BOT_CHAT,
+          language: process.env.CHAT_LANGUAGE,
+          chatId: Number(process.env.BOT_CHAT_ID) || 0,
+          websocketUrl: process.env.WEBSOCKET_URL || "wss://bots.xat.com/v2",
+          websocketOrigin: process.env.WEBSOCKET_ORIGIN || "https://xat.com",
+          openaiApiKey: process.env.OPENAI_KEY,
+          owners: envList("BOT_OWNERS"),
+          disabledPowers: envList("DISABLED_POWERS", [29])
+        };
+      }
+      /**
+       * Adds or updates a user in the users map.
+       * @param {number} id User ID to add.
+       * @param {User} user User instance to add.
+       */
+      addUser(id, user) {
+        this.users.set(id, user);
+      }
+      /**
+       * Increments kick count for a user and returns the new count.
+       * @param {number} userId
+       * @return {number}
+       */
+      incrementKick(userId) {
+        const kicks = (this.userKicks.get(userId) || 0) + 1;
+        this.userKicks.set(userId, kicks);
+        return kicks;
+      }
+      /**
+       * Gets the current kick count for a user.
+       * @param {number} userId
+       * @return {number}
+       */
+      getKicks(userId) {
+        return this.userKicks.get(userId) || 0;
+      }
+      /**
+       * Resets the kick count for a user.
+       * @param {number} userId
+       */
+      resetKicks(userId) {
+        this.userKicks.set(userId, 0);
+      }
+      /**
+       * Removes a user from the users map by ID.
+       * @param {number} userId User ID to remove.
+       */
+      removeUser(userId) {
+        this.users.delete(userId);
+      }
+      /**
+       * Gets a user by ID from the users map.
+       * @param {number} userId User ID to retrieve.
+       * @return {User|undefined}
+       */
+      getUser(userId) {
+        return this.users.get(userId);
+      }
+    };
+  }
+});
+
+// src/utils/helpers.js
+function runIfConnected(fn, bot2, interval) {
+  setInterval(async () => {
+    if (bot2.state.isConnected && bot2.state.ws) {
+      await fn();
+    }
+  }, interval);
+}
+var xmlToArray, sanitize, unsanitize, parseUser;
+var init_helpers = __esm({
+  "src/utils/helpers.js"() {
+    xmlToArray = (data) => {
+      const packets = [];
+      const regex = /<(.*?)\/>/g;
+      let match;
+      while ((match = regex.exec(data)) !== null) {
+        const packet = match[1];
+        const [type, ...attrs] = packet.split(" ");
+        if (packet.includes("<")) continue;
+        const values = {};
+        const attrRegex = /([a-z0-9]+)="(.*?)"/gi;
+        let attrMatch;
+        while ((attrMatch = attrRegex.exec(attrs.join(" "))) !== null) {
+          values[attrMatch[1]] = unsanitize(attrMatch[2].trim());
+        }
+        packets.push([type, values]);
+      }
+      return packets;
+    };
+    sanitize = (data) => {
+      return data.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+    };
+    unsanitize = (data) => {
+      return data.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+    };
+    parseUser = (id) => {
+      return parseInt(
+        id.includes("_") ? id.split("_")[0] : id
+      );
+    };
+  }
+});
+
+// src/services/websocket.js
+import { WebSocket } from "ws";
+function WebSocketData(bot2, room = 0) {
+  const current = bot2.state.ws;
+  if (current && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) {
+    return current;
+  }
+  if (bot2.state.isLoggingIn) room = 3;
+  const ws = new WebSocket(bot2.state.envData.websocketUrl, {
+    headers: {
+      "Origin": bot2.state.envData.websocketOrigin,
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    },
+    handshakeTimeout: 2e4
+  });
+  ws.on("open", async () => {
+    if (bot2.state.ws !== ws) return ws.terminate();
+    bot2.state.isConnected = true;
+    bot2.state.lastPong = Date.now();
+    await bot2.send("y", {
+      r: room > 0 ? room : bot2.state.chatInfo.id,
+      v: 0,
+      u: bot2.state.loginInfo.i || 2
+    });
+  });
+  ws.on("pong", () => {
+    bot2.state.lastPong = Date.now();
+  });
+  ws.on("message", async (data) => {
+    if (bot2.state.ws !== ws) return;
+    bot2.state.lastPong = Date.now();
+    try {
+      bot2.logger.info(`<< ${data}`);
+      const packets = xmlToArray(data.toString());
+      for (const [type, packet] of packets) {
+        await bot2.packetHandler.handle(type, packet);
+      }
+    } catch (error) {
+      bot2.logger.error(`Packet error: ${error.message} - ${error.stack}`);
+    }
+  });
+  ws.on("close", (code) => {
+    if (bot2.state.ws !== ws) return;
+    bot2.logger.info(`Conex\xE3o fechada (c\xF3digo ${code}).`);
+    bot2.state.isConnected = false;
+    bot2.state.inChat = false;
+    bot2.state.ws = null;
+    bot2.scheduleReconnect();
+  });
+  ws.on("error", (error) => {
+    bot2.logger.error(`WebSocket error: ${error.message}`);
+  });
+  return ws;
+}
+var init_websocket = __esm({
+  "src/services/websocket.js"() {
+    init_helpers();
+  }
+});
+
+// src/api/XatBlogAPI.js
+import axios from "axios";
+var XatBlogAPI;
+var init_XatBlogAPI = __esm({
+  "src/api/XatBlogAPI.js"() {
+    XatBlogAPI = class {
+      /**
+       * Initializes XatBlogAPI client.
+       */
+      constructor() {
+        this.baseUrl = "https://api.xatblog.net/";
+        this.client = axios.create({
+          baseURL: this.baseUrl,
+          headers: {
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          }
+        });
+      }
+      /**
+       * Sends a GET request to the specified API path.
+       * @param {string} path API endpoint path.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async sendRequest(path2) {
+        try {
+          const response = await this.client.get(path2);
+          return response.data || { error: "Failed to decode JSON response" };
+        } catch (error) {
+          return { error: "Failed to send request" };
+        }
+      }
+      /**
+       * Gets the latest blog posts.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async latest() {
+        return await this.sendRequest("latest");
+      }
+      /**
+       * Gets power prices.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async prices() {
+        return await this.sendRequest("prices");
+      }
+      /**
+       * Gets the countdown info.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async countdown() {
+        return await this.sendRequest("countdown");
+      }
+      /**
+       * Gets promoted chats.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async promoted() {
+        return await this.sendRequest("promoted");
+      }
+      /**
+       * Gets active pawns.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async activePawns() {
+        return await this.sendRequest("activepawns");
+      }
+      /**
+       * Converts regname to ID.
+       * @param {string} username Regname to convert.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async regToId(username) {
+        return await this.sendRequest(`reg2id/${username}`);
+      }
+      /**
+       * Converts ID to regname.
+       * @param {number|string} id ID to convert.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async idToReg(id) {
+        return await this.sendRequest(`id2reg/${id}`);
+      }
+      /**
+       * Gets name price.
+       * @param {string} username Username to check.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async namePrice(username) {
+        return await this.sendRequest(`nameprice/${username}`);
+      }
+      /**
+       * Gets chat price.
+       * @param {string} chatname Chat name to check.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async chatPrice(chatname) {
+        return await this.sendRequest(`chatprice/${chatname}`);
+      }
+      /**
+       * Gets chat info.
+       * @param {string} chatname Chat name to check.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async chatInfo(chatname) {
+        return await this.sendRequest(`chatinfo/${chatname}`);
+      }
+      /**
+       * Searches for a power.
+       * @param {string} powername Power name to search.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async powerSearch(powername) {
+        return await this.sendRequest(`powersearch/${powername}`);
+      }
+      /**
+       * Gets power info.
+       * @param {string} powername Power name to check.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async powerInfo(powername) {
+        return await this.sendRequest(`powerinfo/${powername}`);
+      }
+      /**
+       * Gets power logs.
+       * @param {string} powername Power name to check.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async powerLogs(powername) {
+        return await this.sendRequest(`powerlogs/${powername}`);
+      }
+      /**
+       * Gets promo price.
+       * @param {number} hours Number of hours.
+       * @param {string} [language] Language code (default 'en').
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async promoPrice(hours, language = "en") {
+        return await this.sendRequest(`promoprice/${hours}/${language}`);
+      }
+      /**
+       * Converts days to xats.
+       * @param {number} amount Number of days.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async daysToXats(amount) {
+        return await this.sendRequest(`dx/${amount}`);
+      }
+      /**
+       * Converts xats to days.
+       * @param {number} amount Number of xats.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async xatsToDays(amount) {
+        return await this.sendRequest(`x2d/${amount}`);
+      }
+      /**
+       * Verifies a banner URL.
+       * @param {string} url Banner URL to verify.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async verifyBanner(url) {
+        return await this.sendRequest(`verifybanner/${url}`);
+      }
+      /**
+       * Gets user gifts.
+       * @param {string|number} userOrId User regname or ID.
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async userGifts(userOrId) {
+        return await this.sendRequest(`usergifts/${userOrId}`);
+      }
+      /**
+       * Gets jinx list.
+       * @param {string|null} [powername] Power name (optional).
+       * @return {Promise<Object>} Decoded JSON response or error object.
+       */
+      async jinxList(powername = null) {
+        return await this.sendRequest(powername ? `jinxlist/${powername}` : "jinxlist");
+      }
+    };
+  }
+});
+
+// src/handlers/ChatConnectionHandler.js
+var ChatConnectionHandler_default;
+var init_ChatConnectionHandler = __esm({
+  "src/handlers/ChatConnectionHandler.js"() {
+    ChatConnectionHandler_default = {
+      name: "y",
+      // Packet name
+      /**
+       * Chat main connection
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+       */
+      async execute(bot2, packet) {
+        if (!packet.i) {
+          return;
+        }
+        if (bot2.state.isLoggingIn) {
+          return await bot2.send("v", {
+            n: bot2.state.envData.username,
+            a: bot2.state.envData.apiKey
+          });
+        }
+        if (!bot2.state.loginInfo.k1) return;
+        const j2Packet = {
+          cb: packet.c,
+          Y: 2,
+          l5: 65535,
+          l4: 500,
+          l3: 500,
+          l2: 0,
+          y: packet.i,
+          k: bot2.state.loginInfo.k1,
+          k3: bot2.state.loginInfo.k3,
+          d1: bot2.state.loginInfo.d1 || false,
+          z: "m1.67,3",
+          p: 0,
+          c: bot2.state.chatInfo.id,
+          f: 0,
+          u: bot2.state.loginInfo.i
+        };
+        if (bot2.state.envData.disabledPowers) {
+          for (const k of bot2.state.envData.disabledPowers) {
+            const subid = Math.pow(2, k % 32);
+            const section = "m" + (k >> 5);
+            if (j2Packet[section]) {
+              j2Packet[section] += subid;
+            } else {
+              j2Packet[section] = subid;
+            }
+          }
+        }
+        j2Packet.d0 = bot2.state.loginInfo.d0 || false;
+        for (let i = 2; i <= 35; i++) {
+          const pid = "d" + i;
+          if (bot2.state.loginInfo[pid]) {
+            j2Packet[pid] = bot2.state.loginInfo[pid];
+          }
+        }
+        j2Packet.dO = bot2.state.loginInfo.dO || false;
+        j2Packet.dx = bot2.state.loginInfo.dx || false;
+        j2Packet.dt = bot2.state.loginInfo.dt || false;
+        j2Packet.N = bot2.state.loginInfo.n;
+        j2Packet.n = `${bot2.state.settings.nick}##${bot2.state.settings.status}`;
+        j2Packet.a = `${bot2.state.settings.avatar}#${bot2.state.settings.pcback}`;
+        j2Packet.h = bot2.state.settings.home;
+        j2Packet.v = bot2.state.loginInfo.d1 ? 1 : 0;
+        j2Packet.W = Buffer.from(
+          JSON.stringify({
+            Pcplus: bot2.state.settings.pcplus,
+            avatarSettings: Buffer.from(
+              JSON.stringify({
+                avatareffect: bot2.state.settings.avatareffect,
+                avatarframe: bot2.state.settings.avatarframe,
+                avatarspeed: bot2.state.settings.avatarspeed,
+                avatarcolor: bot2.state.settings.avatarcolor
+              })
+            ).toString("base64"),
+            Stealth: bot2.state.settings.stealth === "on" ? "enable" : "disable",
+            StatusFx: Buffer.from(
+              JSON.stringify({
+                effect: bot2.state.settings.statusfx_effect,
+                speed: bot2.state.settings.statusfx_speed,
+                status2: bot2.state.settings.statusfx_status2,
+                waveFrequency: bot2.state.settings.statusfx_wave_frequency
+              })
+            ).toString("base64"),
+            pstyle: Buffer.from(
+              JSON.stringify({
+                pstyle: bot2.state.settings.pstyle_image,
+                pstylecol: bot2.state.settings.pstyle_color,
+                pstyleicon: bot2.state.settings.pstyle_icons === "true" ? false : true,
+                pstylegradient: bot2.state.settings.pstyle_grad,
+                pstylePos: "",
+                pstyleVersion: "0.666z"
+              })
+            ).toString("base64")
+          })
+        ).toString("base64");
+        await bot2.send("j2", j2Packet);
+      }
+    };
+  }
+});
+
+// src/handlers/ChatControllerHandler.js
+var ChatControllerHandler_default;
+var init_ChatControllerHandler = __esm({
+  "src/handlers/ChatControllerHandler.js"() {
+    ChatControllerHandler_default = {
+      name: "c",
+      // Packet name
+      /**
+       * Chat controller (bans, kicks, etc)
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        if (["/u", "/k", "/g"].includes(packet.t?.substr(0, 2)) && packet.d === bot2.state.loginInfo.i) {
+          await bot2.restart();
+        }
+      }
+    };
+  }
+});
+
+// src/handlers/DoneHandler.js
+var DoneHandler_default;
+var init_DoneHandler = __esm({
+  "src/handlers/DoneHandler.js"() {
+    DoneHandler_default = {
+      name: "done",
+      // Packet name
+      /**
+       * Connected to chat
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        bot2.state.isConnected = true;
+        bot2.onReady();
+      }
+    };
+  }
+});
+
+// src/handlers/DuplicateHandler.js
+var DuplicateHandler_default;
+var init_DuplicateHandler = __esm({
+  "src/handlers/DuplicateHandler.js"() {
+    DuplicateHandler_default = {
+      name: "dup",
+      // Packet name
+      /**
+       * Duplicate connection: the same xat account logged in somewhere else.
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        bot2.logger.error("DUP: a mesma conta entrou no chat em outro lugar (bot rodando no PC tamb\xE9m?). Reiniciando em 60s.");
+        bot2.state.ws = null;
+        setTimeout(() => process.exit(1), 6e4);
+      }
+    };
+  }
+});
+
+// src/handlers/IdleConnectionHandler.js
+var IdleConnectionHandler_default;
+var init_IdleConnectionHandler = __esm({
+  "src/handlers/IdleConnectionHandler.js"() {
+    IdleConnectionHandler_default = {
+      name: "idle",
+      // Packet name
+      /**
+       * Disconnected due to inactivity
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/handlers/KissTransferGiftHandler.js
+var KissTransferGiftHandler_default;
+var init_KissTransferGiftHandler = __esm({
+  "src/handlers/KissTransferGiftHandler.js"() {
+    KissTransferGiftHandler_default = {
+      name: "a",
+      // Packet name
+      /**
+       * Kisses, gifts and transfers
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        if (packet.k === "T") {
+          await bot2.relogin();
+        }
+      }
+    };
+  }
+});
+
+// src/handlers/LoginErrorHandler.js
+import { writeFile } from "fs/promises";
+var LoginErrorHandler_default;
+var init_LoginErrorHandler = __esm({
+  "src/handlers/LoginErrorHandler.js"() {
+    init_config();
+    LoginErrorHandler_default = {
+      name: "v",
+      // Packet name
+      /**
+       * Login, relogin and errors
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        if (packet.e) {
+          if ([21, 36].includes(parseInt(packet.e))) {
+            return await bot2.connect();
+          }
+          bot2.logger.error(`Erro de login no xat: ${packet.e}. Confira BOT_USER e BOT_APIKEY. Nova tentativa em 5 minutos.`);
+          await writeFile(LOGIN_FILE, "{}");
+          setTimeout(() => process.exit(1), 5 * 60 * 1e3);
+          return;
+        }
+        if (packet.n) {
+          await writeFile(LOGIN_FILE, JSON.stringify(packet));
+          bot2.state.loginInfo = packet;
+          if (bot2.state.isLoggingIn) {
+            bot2.state.isLoggingIn = false;
+            bot2.logger.info(`Login feito como ${packet.n} (ID ${packet.i}). Entrando no chat...`);
+            bot2.restart();
+          }
+        }
+      }
+    };
+  }
+});
+
+// src/handlers/LogoutHandler.js
+import { writeFile as writeFile2 } from "fs/promises";
+var LogoutHandler_default;
+var init_LogoutHandler = __esm({
+  "src/handlers/LogoutHandler.js"() {
+    init_config();
+    LogoutHandler_default = {
+      name: "logout",
+      // Packet name
+      /**
+       * Got an error
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        const error = (packet.e || "").toLowerCase();
+        if (["e03", "e16", "f011", "e43", "e45"].includes(error)) {
+          if (error === "e45") {
+            bot2.logger.error("A conta est\xE1 banida temporariamente do xat. Nova tentativa em 30 minutos.");
+            setTimeout(() => process.exit(1), 30 * 60 * 1e3);
+            return;
+          }
+          return await bot2.connect();
+        }
+        bot2.logger.error(`xat desconectou o bot (${packet.e}). Fazendo login de novo em 15s...`);
+        await writeFile2(LOGIN_FILE, "{}");
+        bot2.state.loginInfo = {};
+        bot2.state.isLoggingIn = true;
+        setTimeout(() => bot2.restart(), 15e3);
+      }
+    };
+  }
+});
+
+// src/handlers/MessageHandler.js
+var MessageHandler_default;
+var init_MessageHandler = __esm({
+  "src/handlers/MessageHandler.js"() {
+    init_helpers();
+    MessageHandler_default = {
+      name: "m",
+      // Packet name
+      /**
+       * Messages
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+       */
+      async execute(bot2, packet) {
+        if (packet.s === "1" || packet.t[0] === "/") return;
+        const userID = parseUser(packet.u);
+        const message = packet.t.trim();
+        if (!message) return;
+        if (message[0] === bot2.state.settings.char) {
+          return await bot2.commandHandler.handle(
+            message,
+            userID,
+            "main"
+          );
+        }
+        if (bot2.state.settings.modFilters)
+          await bot2.moderationFilters(userID, message);
+      }
+    };
+  }
+});
+
+// src/handlers/PrivateMessageHandler.js
+var PrivateMessageHandler_default;
+var init_PrivateMessageHandler = __esm({
+  "src/handlers/PrivateMessageHandler.js"() {
+    init_helpers();
+    PrivateMessageHandler_default = {
+      name: "p",
+      // Packet name
+      /**
+       * PC / PM messages
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+       */
+      async execute(bot2, packet) {
+        if (packet.t[0] === "/") return;
+        if (packet.t[0] === bot2.state.settings.char) {
+          await bot2.commandHandler.handle(
+            packet.t,
+            parseUser(packet.u),
+            packet.s == 2 ? "pc" : "pm"
+          );
+        }
+      }
+    };
+  }
+});
+
+// src/handlers/TickleHandler.js
+var TickleHandler_default;
+var init_TickleHandler = __esm({
+  "src/handlers/TickleHandler.js"() {
+    init_helpers();
+    TickleHandler_default = {
+      name: "z",
+      // Packet name
+      /**
+       * When someone tickles you
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        const uid = parseUser(packet.u);
+        if (!bot2.state.getUser(uid)) return;
+        await bot2.send("z", {
+          d: uid,
+          u: bot2.state.loginInfo.i,
+          t: "/aon"
+        });
+      }
+    };
+  }
+});
+
+// src/core/User.js
+var User;
+var init_User = __esm({
+  "src/core/User.js"() {
+    User = class {
+      /**
+       * Creates a User instance from a packet.
+       * @param {Object} packet Raw user packet.
+       */
+      constructor(packet) {
+        this.id = packet.u ?? 0;
+        this.regname = packet.N ?? null;
+        this.nick = packet.n ?? null;
+        this.avatar = packet.a ?? null;
+        this.home = packet.h ?? null;
+        this.bride = packet.d2 ?? 0;
+        this.app = packet.x ?? 0;
+        this.gameban = packet.w ?? 0;
+        this.wasHere = !!packet.s;
+        this.flag0 = packet.f ?? 0;
+        this.aflags = packet.d0 ?? 0;
+        this.qflags = packet.q ?? 0;
+        this.login = packet.cb ?? 0;
+        this.rev = packet.v ?? 0;
+      }
+      /**
+       * Gets the user ID.
+       * @return {number}
+       */
+      getID() {
+        return this.id;
+      }
+      /**
+       * Gets the regname.
+       * @return {string|null}
+       */
+      getRegname() {
+        return this.regname;
+      }
+      /**
+       * Gets the avatar URL.
+       * @return {string|null}
+       */
+      getAvatar() {
+        return this.avatar;
+      }
+      /**
+       * Gets the home URL.
+       * @return {string|null}
+       */
+      getHome() {
+        return this.home;
+      }
+      /**
+       * Gets the bride ID.
+       * @return {number}
+       */
+      getBride() {
+        return this.bride;
+      }
+      /**
+       * Gets the gameban value.
+       * @return {number}
+       */
+      getGameban() {
+        return this.gameban;
+      }
+      /**
+       * Gets the login timestamp.
+       * @return {number}
+       */
+      getLoginTimestamp() {
+        return this.login;
+      }
+      /**
+       * Gets the flag0 value.
+       * @return {number}
+       */
+      getFlag() {
+        return this.flag0;
+      }
+      /**
+       * Gets the rev value.
+       * @return {number}
+       */
+      getRev() {
+        return this.rev;
+      }
+      /**
+       * Gets the user's nickname (without status/glow/hat tags).
+       * @return {string}
+       */
+      getNick() {
+        if (!this.nick) return "";
+        let nick = this.nick;
+        const pos = nick.indexOf("##");
+        if (pos !== -1) nick = nick.substring(0, pos);
+        nick = nick.replace(/\(glow[^)]+\)|\(hat[^)]+\)/g, "");
+        return nick;
+      }
+      /**
+       * Gets the user's status message (after ##).
+       * @return {string}
+       */
+      getStatus() {
+        if (!this.nick) return "";
+        const idx = this.nick.indexOf("##");
+        return idx !== -1 ? this.nick.substring(idx + 2) : "";
+      }
+      /**
+       * Gets the status glow (color code in status).
+       * @return {string}
+       */
+      getStatusglow() {
+        const status = this.getStatus();
+        const idx = status.indexOf("#");
+        return idx !== -1 ? status.substring(idx) : "";
+      }
+      /**
+       * Gets the name glow (color code in nickname).
+       * @return {string}
+       */
+      getNameglow() {
+        const nick = this.getNick();
+        const idx = nick.indexOf("#");
+        return idx !== -1 ? nick.substring(idx) : "";
+      }
+      /**
+       * Gets the user's rank (0=guest, 1=main, 2=mod, 3=member, 4=owner).
+       * @return {number}
+       */
+      getRank() {
+        return this.flag0 & 7;
+      }
+      /**
+       * Checks if the user is on xat.
+       * @return {boolean}
+       */
+      onXat() {
+        return (this.qflags & 1) !== 0;
+      }
+      /**
+       * Checks if the user has gifts.
+       * @return {boolean}
+       */
+      hasGifts() {
+        return (this.aflags & 1 << 24) !== 0;
+      }
+      /**
+       * Checks if the user was here.
+       * @return {boolean}
+       */
+      hasBeenHere() {
+        return this.wasHere;
+      }
+      /**
+       * Checks if the user is gamebanned.
+       * @return {boolean}
+       */
+      isGamebanned() {
+        return ![176, 184, 0].includes(this.gameban);
+      }
+      /**
+       * Checks if the user is a guest.
+       * @return {boolean}
+       */
+      isGuest() {
+        return this.getRank() === 0;
+      }
+      /**
+       * Checks if the user is a main owner.
+       * @return {boolean}
+       */
+      isMain() {
+        return this.getRank() === 1;
+      }
+      /**
+       * Checks if the user is an owner.
+       * @return {boolean}
+       */
+      isOwner() {
+        return this.getRank() === 4;
+      }
+      /**
+       * Checks if the user is a moderator.
+       * @return {boolean}
+       */
+      isMod() {
+        return this.getRank() === 2;
+      }
+      /**
+       * Checks if the user is a member.
+       * @return {boolean}
+       */
+      isMember() {
+        return this.getRank() === 3;
+      }
+      /**
+       * Checks if the user is banned.
+       * @return {boolean}
+       */
+      isBanned() {
+        return (this.flag0 & 1 << 4) !== 0;
+      }
+      /**
+       * Checks if the user has days.
+       * @return {boolean}
+       */
+      hasDays() {
+        return (this.flag0 & 1 << 5) !== 0 || (this.qflags & 2) !== 0;
+      }
+      /**
+       * Checks if the user is forever.
+       * @return {boolean}
+       */
+      isForever() {
+        return (this.flag0 & 1 << 6) !== 0;
+      }
+      /**
+       * Checks if the user is registered.
+       * @return {boolean}
+       */
+      isRegistered() {
+        return !!this.regname;
+      }
+      /**
+       * Checks if the user is gagged.
+       * @return {boolean}
+       */
+      isGagged() {
+        return (this.flag0 & 1 << 8) !== 0;
+      }
+      /**
+       * Checks if the user is in sin bin.
+       * @return {boolean}
+       */
+      isSinBin() {
+        return (this.flag0 & 1 << 9) !== 0;
+      }
+      /**
+       * Checks if the user is invisible.
+       * @return {boolean}
+       */
+      isInvisible() {
+        return (this.flag0 & 1 << 10) !== 0;
+      }
+      /**
+       * Checks if the user is bannished.
+       * @return {boolean}
+       */
+      isBannished() {
+        return (this.flag0 & 1 << 12) !== 0;
+      }
+      /**
+       * Checks if the user is a bot.
+       * @return {boolean}
+       */
+      isBot() {
+        return (this.flag0 & 1 << 13) !== 0;
+      }
+      /**
+       * Checks if the user is away.
+       * @return {boolean}
+       */
+      isAway() {
+        return (this.flag0 & 1 << 14) !== 0;
+      }
+      /**
+       * Checks if the user is dunced.
+       * @return {boolean}
+       */
+      isDunced() {
+        return (this.flag0 & 1 << 15) !== 0;
+      }
+      /**
+       * Checks if the user is typing.
+       * @return {boolean}
+       */
+      isTyping() {
+        return (this.flag0 & 1 << 16) !== 0;
+      }
+      /**
+       * Checks if the user is zipped.
+       * @return {boolean}
+       */
+      isZipped() {
+        return (this.flag0 & 1 << 17) !== 0;
+      }
+      /**
+       * Checks if the user is reverse banned.
+       * @return {boolean}
+       */
+      isReverseBanned() {
+        return (this.flag0 & 1 << 17) !== 0;
+      }
+      /**
+       * Checks if the user is badged.
+       * @return {boolean}
+       */
+      isBadged() {
+        return (this.flag0 & 1 << 18) !== 0;
+      }
+      /**
+       * Checks if the user is naughty.
+       * @return {boolean}
+       */
+      isNaughty() {
+        return (this.flag0 & 1 << 19) !== 0;
+      }
+      /**
+       * Checks if the user is yellow carded.
+       * @return {boolean}
+       */
+      isYellowCarded() {
+        return (this.flag0 & 1 << 20) !== 0;
+      }
+      /**
+       * Checks if the user is BFF.
+       * @return {boolean}
+       */
+      isBFF() {
+        return (this.aflags & 1) !== 0;
+      }
+      /**
+      * Checks if the user is married.
+      * @return {boolean}
+      */
+      isMarried() {
+        return this.getBride() !== 0;
+      }
+      /**
+       * Checks if the user is red carded.
+       * @return {boolean}
+       */
+      isRedCarded() {
+        return (this.aflags & 1 << 21) !== 0;
+      }
+      /**
+       * Checks if the user is celebrity.
+       * @return {boolean}
+       */
+      isCelebrity() {
+        return (this.aflags & 1 << 71) !== 0;
+      }
+      /**
+       * Checks if the user is verified (influencer).
+       * @return {boolean}
+       */
+      isVerified() {
+        return (this.aflags & 1 << 11) !== 0;
+      }
+    };
+  }
+});
+
+// src/handlers/UserJoinedHandler.js
+var UserJoinedHandler_default;
+var init_UserJoinedHandler = __esm({
+  "src/handlers/UserJoinedHandler.js"() {
+    init_helpers();
+    init_User();
+    UserJoinedHandler_default = {
+      name: "u",
+      // Packet name
+      /**
+       * Someone joined chat
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+       */
+      async execute(bot2, packet) {
+        const userId = parseUser(packet.u);
+        if (userId >= 19e8) return;
+        const user = new User(packet);
+        bot2.state.addUser(userId, user);
+        if (bot2.state.settings.welcome_msg && bot2.state.settings.welcome_msg != "off" && !user.hasBeenHere()) {
+          const welcomeMessage = bot2.state.settings.welcome_msg.replace("{chatname}", bot2.state.chatInfo.name).replace("{chatid}", bot2.state.chatInfo.id).replace("{user}", user.getRegname() || "Unregistered").replace("{name}", user.getNick()).replace("{uid}", userId);
+          await bot2.reply(welcomeMessage, userId, bot2.state.settings.welcome_type);
+        }
+      }
+    };
+  }
+});
+
+// src/handlers/UserLeftHandler.js
+var UserLeftHandler_default;
+var init_UserLeftHandler = __esm({
+  "src/handlers/UserLeftHandler.js"() {
+    init_helpers();
+    UserLeftHandler_default = {
+      name: "l",
+      // Packet name
+      /**
+       * Someone left chat
+       * @param {object} bot - Bot instance
+       * @param {object} packet - Packet data
+      */
+      async execute(bot2, packet) {
+        const userId = parseUser(packet.u);
+        if (userId >= 19e8) return;
+        bot2.state.removeUser(userId);
+      }
+    };
+  }
+});
+
+// src/handlers/_all.js
+var all_default;
+var init_all = __esm({
+  "src/handlers/_all.js"() {
+    init_ChatConnectionHandler();
+    init_ChatControllerHandler();
+    init_DoneHandler();
+    init_DuplicateHandler();
+    init_IdleConnectionHandler();
+    init_KissTransferGiftHandler();
+    init_LoginErrorHandler();
+    init_LogoutHandler();
+    init_MessageHandler();
+    init_PrivateMessageHandler();
+    init_TickleHandler();
+    init_UserJoinedHandler();
+    init_UserLeftHandler();
+    all_default = [
+      ChatConnectionHandler_default,
+      ChatControllerHandler_default,
+      DoneHandler_default,
+      DuplicateHandler_default,
+      IdleConnectionHandler_default,
+      KissTransferGiftHandler_default,
+      LoginErrorHandler_default,
+      LogoutHandler_default,
+      MessageHandler_default,
+      PrivateMessageHandler_default,
+      TickleHandler_default,
+      UserJoinedHandler_default,
+      UserLeftHandler_default
+    ];
+  }
+});
+
+// src/core/PacketHandler.js
+var PacketHandler;
+var init_PacketHandler = __esm({
+  "src/core/PacketHandler.js"() {
+    init_all();
+    PacketHandler = class {
+      /**
+       * Creates a PacketHandler instance.
+       * @param {Object} bot Bot instance.
+       */
+      constructor(bot2) {
+        this.bot = bot2;
+        this.handlers = /* @__PURE__ */ new Map();
+      }
+      /**
+       * Initializes the packet handler by loading all handlers.
+       * @return {Promise<void>}
+       */
+      async init() {
+        for (const handler of all_default) {
+          const { name, execute } = handler;
+          if (name && typeof execute === "function") {
+            this.handlers.set(name.toLowerCase(), handler);
+          }
+        }
+      }
+      /**
+       * Handles a packet by type.
+       * @param {string} type Packet type name.
+       * @param {Object} packet Packet data.
+       * @return {Promise<void>}
+       */
+      async handle(type, packet) {
+        const handlerName = type.toLowerCase();
+        if (this.handlers.has(handlerName)) {
+          await this.handlers.get(handlerName).execute(this.bot, packet);
+        }
+      }
+    };
+  }
+});
+
+// src/commands/AnunciosCommand.js
+var AnunciosCommand_default;
+var init_AnunciosCommand = __esm({
+  "src/commands/AnunciosCommand.js"() {
+    AnunciosCommand_default = {
+      name: "anuncios",
+      // Command name
+      /**
+       * !anuncios on/off — liga ou desliga os anúncios de ranking (só donos do bot).
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        const rk = bot2.ranking;
+        if (!rk) return bot2.reply("O ranking n\xE3o est\xE1 ativo.", xatID, from);
+        const arg = message.trim().toLowerCase();
+        if (arg === "on" || arg === "off") {
+          rk.ativo = arg === "on";
+          if (!rk.ativo) rk.fila.length = 0;
+        }
+        await bot2.reply(`An\xFAncios de ranking: ${rk.ativo ? "ligados" : "desligados"}. Use ${bot2.state.settings.char}anuncios on/off`, xatID, from);
+      }
+    };
+  }
+});
+
+// src/commands/AvatarCommand.js
+var AvatarCommand_default;
+var init_AvatarCommand = __esm({
+  "src/commands/AvatarCommand.js"() {
+    AvatarCommand_default = {
+      name: "avatar",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `The current avatar is: ${bot2.state.settings.avatar}`,
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ avatar: message });
+        await bot2.reply(
+          `Avatar updated to: ${message}`,
+          xatID,
+          from
+        );
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/CharCommand.js
+var CharCommand_default;
+var init_CharCommand = __esm({
+  "src/commands/CharCommand.js"() {
+    CharCommand_default = {
+      name: "char",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `The current command char is: ${bot2.state.settings.char}`,
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ char: message });
+        await bot2.reply(
+          `Char updated to: ${message}`,
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/ClearCommand.js
+var ClearCommand_default;
+var init_ClearCommand = __esm({
+  "src/commands/ClearCommand.js"() {
+    ClearCommand_default = {
+      name: "clear",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        for (let i = 0; i <= 25; i++) {
+          await bot2.sendMessage("/d");
+        }
+        await bot2.reply(
+          "Chat cleared!",
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/CommandsCommand.js
+var CommandsCommand_default;
+var init_CommandsCommand = __esm({
+  "src/commands/CommandsCommand.js"() {
+    CommandsCommand_default = {
+      name: "commands",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        const commands = Array.from(bot2.commands.keys()).map((name) => name.charAt(0).toUpperCase() + name.slice(1)).join(", ");
+        await bot2.reply(
+          `Available commands are: ${commands}`,
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/HomeCommand.js
+var HomeCommand_default;
+var init_HomeCommand = __esm({
+  "src/commands/HomeCommand.js"() {
+    HomeCommand_default = {
+      name: "home",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            bot2.state.settings.home ? `The current home is: *${bot2.state.settings.home}*. To update it, send *!home [message]*. To clear, send *!home clear*.` : `Your home is currently empty. To update it, send *!home [message]*.`,
+            xatID,
+            from
+          );
+        }
+        if (message.trim().toLowerCase() === "clear") {
+          await bot2.updateDb({ home: "" });
+          await bot2.reply(
+            "Home cleared.",
+            xatID,
+            from
+          );
+          await bot2.restart();
+          return;
+        }
+        await bot2.updateDb({ home: message });
+        await bot2.reply(
+          `Home updated to: *${message}*`,
+          xatID,
+          from
+        );
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/IdCommand.js
+var IdCommand_default;
+var init_IdCommand = __esm({
+  "src/commands/IdCommand.js"() {
+    IdCommand_default = {
+      name: "id",
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+      */
+      async execute(bot2, xatID, message, from) {
+        if (!message) {
+          return await bot2.reply(
+            "Usage: !id [xat username]",
+            xatID,
+            from
+          );
+        }
+        const json = await bot2.xatBlogAPI.regToId(message);
+        const xatid = json.xatid ? parseInt(json.xatid) : 0;
+        if (xatid < 7) {
+          return await bot2.reply(
+            "User not found.",
+            xatID,
+            from
+          );
+        }
+        await bot2.reply(
+          `ID for ${message} is: ${xatid}`,
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/InfoCommand.js
+var InfoCommand_default;
+var init_InfoCommand = __esm({
+  "src/commands/InfoCommand.js"() {
+    InfoCommand_default = {
+      name: "info",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+      */
+      async execute(bot2, xatID, message, from) {
+        await bot2.reply("Provided by bot.xatblog.net ;)", xatID, from);
+      }
+    };
+  }
+});
+
+// src/commands/ModCommand.js
+var ModCommand_default;
+var init_ModCommand = __esm({
+  "src/commands/ModCommand.js"() {
+    ModCommand_default = {
+      name: "mod",
+      // Command name
+      options: {
+        maxkicks: { key: "maxKicks", type: "number" },
+        bantime: { key: "banDurationHours", type: "number" },
+        capslockmax: { key: "capsLockMax", type: "number" },
+        linesmax: { key: "linesMax", type: "number" },
+        maxletters: { key: "maxLetters", type: "number" },
+        maxsmilies: { key: "maxSmilies", type: "number" },
+        capslockdetect: { key: "capsLockDetect", type: "toggle" },
+        flooddetect: { key: "floodDetect", type: "toggle" },
+        spamdetect: { key: "spamDetect", type: "toggle" },
+        inappdetect: { key: "inappDetect", type: "toggle" },
+        spamsmiliesdetect: { key: "spamSmiliesDetect", type: "toggle" },
+        linkdetect: { key: "linkDetect", type: "toggle" },
+        openaidetect: { key: "openAiDetect", type: "toggle" },
+        status: { key: "modFilters", type: "toggle" }
+      },
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        const opts = bot2.state.settings;
+        if (!message) {
+          const bool = (v) => v ? "on" : "off";
+          const status = Object.entries(this.options).map(([cmd, config2]) => {
+            const value2 = opts[config2.key];
+            const displayValue = config2.type === "toggle" ? bool(value2) : value2;
+            return `${config2.key}:${displayValue}`;
+          }).join(" | ");
+          return await bot2.reply(status, xatID, from);
+        }
+        const [option, ...rest] = message.trim().split(/\s+/);
+        const value = rest.join(" ");
+        const optionLower = option.toLowerCase();
+        let updateObj = {};
+        if (optionLower === "linkwhitelist") {
+          if (!rest.length) {
+            const wl = opts.linkWhitelist && opts.linkWhitelist.length > 0 ? opts.linkWhitelist : "nenhuma";
+            return await bot2.reply("Whitelist: " + wl, xatID, from);
+          }
+          const [action, ...linkParts] = rest;
+          const link = linkParts.join(" ");
+          if (!action || !["add", "remove"].includes(action.toLowerCase()) || !link)
+            return await bot2.reply("Use: !mod linkwhitelist add|remove [link]", xatID, from);
+          const currentList = opts.linkWhitelist ? opts.linkWhitelist.split(",") : [];
+          if (action.toLowerCase() === "add") {
+            if (!currentList.includes(link)) currentList.push(link);
+          } else {
+            const index = currentList.indexOf(link);
+            if (index > -1) currentList.splice(index, 1);
+          }
+          updateObj.linkWhitelist = currentList.join(",");
+        } else if (this.options[optionLower]) {
+          const config2 = this.options[optionLower];
+          if (config2.type === "number") {
+            if (!/^[0-9]+$/.test(value))
+              return await bot2.reply("Must be a number.", xatID, from);
+            updateObj[config2.key] = parseInt(value);
+          } else if (config2.type === "toggle") {
+            if (!["on", "off"].includes(value.toLowerCase()))
+              return await bot2.reply('Must be "on" or "off".', xatID, from);
+            updateObj[config2.key] = value.toLowerCase() === "on";
+          }
+        } else {
+          return await bot2.reply(
+            "Available options: " + Object.keys(this.options).concat("linkwhitelist").join(", "),
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb(updateObj);
+        await bot2.reply("Settings updated.", xatID, from);
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/NickCommand.js
+var NickCommand_default;
+var init_NickCommand = __esm({
+  "src/commands/NickCommand.js"() {
+    NickCommand_default = {
+      name: "nick",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `The current nick is: *${bot2.state.settings.nick}*. To change it, use !nick [new nick]`,
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ nick: message });
+        await bot2.reply(`Nick updated to: ${message}`, xatID, from);
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/PcbackCommand.js
+var PcbackCommand_default;
+var init_PcbackCommand = __esm({
+  "src/commands/PcbackCommand.js"() {
+    PcbackCommand_default = {
+      name: "pcback",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            bot2.state.settings.pcback ? `The current pcback is: *${bot2.state.settings.pcback}*. To update it, send *!pcback [url]*. To clear, send *!pcback clear*.` : `Your pcback is currently empty. To update it, send *!pcback [message]*.`,
+            xatID,
+            from
+          );
+        }
+        if (message.trim().toLowerCase() === "clear") {
+          await bot2.updateDb({ pcback: "" });
+          await bot2.reply(
+            "Pcback cleared.",
+            xatID,
+            from
+          );
+          await bot2.restart();
+          return;
+        }
+        await bot2.updateDb({ pcback: message });
+        await bot2.reply(
+          `Pcback updated to: *${message}*`,
+          xatID,
+          from
+        );
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/PingCommand.js
+var PingCommand_default;
+var init_PingCommand = __esm({
+  "src/commands/PingCommand.js"() {
+    PingCommand_default = {
+      name: "ping",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+      */
+      async execute(bot2, xatID, message, from) {
+        await bot2.reply("Pong!", xatID, from);
+      }
+    };
+  }
+});
+
+// src/commands/PstyleCommand.js
+var PstyleCommand_default;
+var init_PstyleCommand = __esm({
+  "src/commands/PstyleCommand.js"() {
+    PstyleCommand_default = {
+      name: "pstyle",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `The current pstyle is: ${bot2.state.settings.pstyle_image || "Not set"}`,
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ pstyle_image: message });
+        await bot2.reply(
+          `Pstyle updated to: ${message}`,
+          xatID,
+          from
+        );
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/RegCommand.js
+var RegCommand_default;
+var init_RegCommand = __esm({
+  "src/commands/RegCommand.js"() {
+    RegCommand_default = {
+      name: "reg",
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+      */
+      async execute(bot2, xatID, message, from) {
+        if (!message) {
+          return await bot2.reply(
+            "Usage: !reg [xat id]",
+            xatID,
+            from
+          );
+        }
+        const json = await bot2.xatBlogAPI.idToReg(message);
+        if (!json.username) {
+          return await bot2.reply(
+            "User not found.",
+            xatID,
+            from
+          );
+        }
+        await bot2.reply(
+          `Regname for ${message} is: ${json.username}`,
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/RestartCommand.js
+var RestartCommand_default;
+var init_RestartCommand = __esm({
+  "src/commands/RestartCommand.js"() {
+    RestartCommand_default = {
+      name: "restart",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        await bot2.sendMessage("Restarting... (backoff)", xatID);
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/SayCommand.js
+var SayCommand_default;
+var init_SayCommand = __esm({
+  "src/commands/SayCommand.js"() {
+    SayCommand_default = {
+      name: "say",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+      */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        await bot2.sendMessage(message);
+      }
+    };
+  }
+});
+
+// src/commands/StatusCommand.js
+var StatusCommand_default;
+var init_StatusCommand = __esm({
+  "src/commands/StatusCommand.js"() {
+    StatusCommand_default = {
+      name: "status",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            bot2.state.settings.status ? `The current status is: *${bot2.state.settings.status}*. To update it, send *!status [message]*. To clear, send *!status clear*.` : `Your status is currently empty. To update it, send *!status [message]*.`,
+            xatID,
+            from
+          );
+        }
+        if (message.trim().toLowerCase() === "clear") {
+          await bot2.updateDb({ status: "" });
+          await bot2.reply(
+            "Status cleared.",
+            xatID,
+            from
+          );
+          await bot2.restart();
+          return;
+        }
+        await bot2.updateDb({ status: message });
+        await bot2.reply(
+          `Status updated to: *${message}*`,
+          xatID,
+          from
+        );
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/commands/StealthCommand.js
+var StealthCommand_default;
+var init_StealthCommand = __esm({
+  "src/commands/StealthCommand.js"() {
+    StealthCommand_default = {
+      name: "stealth",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `Stealth mode is currently: ${bot2.state.settings.stealth === "enable" ? "*enabled*, To enable or disable it, use !stealth on/off." : "*disabled*, To enable or disable it, use !stealth on/off."}`,
+            xatID,
+            from
+          );
+        }
+        const normalizedMessage = message.toLowerCase();
+        if (!["off", "on"].includes(normalizedMessage)) {
+          return await bot2.reply(
+            "Invalid command! Use *!stealth on/off*.",
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ stealth: normalizedMessage });
+        await bot2.reply(
+          `Stealth mode updated to: ${normalizedMessage}`,
+          xatID,
+          from
+        );
+        await bot2.restart();
+      }
+    };
+  }
+});
+
+// src/ranking/jogos.js
+function fmtTempo(ms) {
+  ms = num(ms);
+  const totalDecimos = Math.round(ms / 100);
+  const min = Math.floor(totalDecimos / 600);
+  const seg = totalDecimos % 600 / 10;
+  const segTxt = seg.toFixed(1).replace(".", ",");
+  if (!min) return `${segTxt}s`;
+  return `${min}:${seg < 10 ? "0" : ""}${segTxt}`;
+}
+function acharJogo(texto) {
+  const t = String(texto || "").trim().toLowerCase();
+  for (const [id, j] of Object.entries(JOGOS)) {
+    if (id === t || j.apelidos.includes(t)) return id;
+  }
+  return null;
+}
+var num, sobe, fmtNum, fmtVit, melhorouTempo, JOGOS;
+var init_jogos = __esm({
+  "src/ranking/jogos.js"() {
+    num = (v) => Number(v) || 0;
+    sobe = (antes, depois, campo) => num(depois?.[campo]) > num(antes?.[campo]);
+    fmtNum = (n) => num(n).toLocaleString("pt-BR");
+    fmtVit = (n) => `${fmtNum(n)} ${num(n) === 1 ? "vit\xF3ria" : "vit\xF3rias"}`;
+    melhorouTempo = (antes, depois) => depois?.melhor_ms != null && (antes?.melhor_ms == null || num(depois.melhor_ms) < num(antes.melhor_ms));
+    JOGOS = {
+      flappy: {
+        nome: "Flappy DJ",
+        tabela: "fd_ranking",
+        apelidos: ["flappy", "fd", "flappydj"],
+        chave: (r) => r.nome_key,
+        detectar(antes, depois) {
+          if (!sobe(antes, depois, "best")) return [];
+          return [{ msg: "flappy_recorde", vars: { pontos: fmtNum(depois.best) } }];
+        },
+        participa: (r) => num(r.best) > 0,
+        ordem: (a, b) => num(b.best) - num(a.best),
+        topo: (r) => `${r.nome} ${fmtNum(r.best)}`
+      },
+      r21: {
+        nome: "21",
+        tabela: "r21_ranking",
+        apelidos: ["21", "r21", "vinteum", "blackjack"],
+        chave: (r) => r.nome_key,
+        detectar(antes, depois) {
+          if (!sobe(antes, depois, "vitorias")) return [];
+          return [{ msg: "r21_vitoria", vars: { vitorias: fmtVit(depois.vitorias) } }];
+        },
+        participa: (r) => num(r.vitorias) > 0,
+        ordem: (a, b) => num(b.vitorias) - num(a.vitorias),
+        topo: (r) => `${r.nome} ${fmtNum(r.vitorias)}v`
+      },
+      mem: {
+        nome: "Mem\xF3ria",
+        tabela: "mem_ranking",
+        apelidos: ["memoria", "mem\xF3ria", "mem"],
+        chave: (r) => r.nome_key,
+        detectar(antes, depois) {
+          if (!melhorouTempo(antes, depois)) return [];
+          return [{ msg: "mem_recorde", vars: { tempo: fmtTempo(depois.melhor_ms) } }];
+        },
+        participa: (r) => r.melhor_ms != null,
+        ordem: (a, b) => num(a.melhor_ms) - num(b.melhor_ms),
+        topo: (r) => `${r.nome} ${fmtTempo(r.melhor_ms)}`
+      },
+      anm: {
+        nome: "Animales",
+        tabela: "anm_ranking",
+        apelidos: ["animales", "anm", "bichos"],
+        chave: (r) => `${r.nome_key}|${r.modo}`,
+        // A posição é contada só entre quem jogou o mesmo modo.
+        grupo: (r) => String(r.modo),
+        detectar(antes, depois) {
+          if (!melhorouTempo(antes, depois)) return [];
+          return [{ msg: "anm_recorde", vars: { tempo: fmtTempo(depois.melhor_ms), modo: depois.modo } }];
+        },
+        participa: (r) => r.melhor_ms != null,
+        ordem: (a, b) => num(a.melhor_ms) - num(b.melhor_ms),
+        topo: (r) => `${r.nome} ${fmtTempo(r.melhor_ms)}`
+      },
+      sin: {
+        nome: "Sinuca",
+        tabela: "sin_ranking",
+        apelidos: ["sinuca", "sin", "bilhar"],
+        chave: (r) => r.nome_key,
+        // Sinuca tem dois rankings: online e contra a CPU.
+        grupos: ["online", "cpu"],
+        detectar(antes, depois) {
+          const out = [];
+          if (sobe(antes, depois, "vitorias_online")) {
+            out.push({ msg: "sin_online", grupo: "online", vars: { vitorias: fmtVit(depois.vitorias_online) } });
+          }
+          if (sobe(antes, depois, "vitorias_cpu")) {
+            out.push({ msg: "sin_cpu", grupo: "cpu", vars: { vitorias: fmtVit(depois.vitorias_cpu) } });
+          }
+          return out;
+        },
+        participaGrupo: (r, g) => num(r[`vitorias_${g}`]) + num(r[`derrotas_${g}`]) > 0,
+        ordemGrupo: (g) => (a, b) => num(b[`vitorias_${g}`]) - num(a[`vitorias_${g}`]),
+        topoGrupo: (g) => (r) => `${r.nome} ${fmtNum(r[`vitorias_${g}`])}v`
+      },
+      bmb: {
+        nome: "Bomber",
+        tabela: "bmb_ranking",
+        apelidos: ["bomber", "bmb", "bomba"],
+        chave: (r) => r.nome_key,
+        detectar(antes, depois) {
+          const ganhouPontos = sobe(antes, depois, "pontos");
+          const venceu = sobe(antes, depois, "vitorias");
+          if (ganhouPontos) {
+            return [{
+              msg: venceu ? "bmb_pontos_vitoria" : "bmb_pontos",
+              vars: {
+                delta: fmtNum(num(depois.pontos) - num(antes?.pontos)),
+                total: fmtNum(depois.pontos),
+                vitorias: fmtVit(depois.vitorias)
+              }
+            }];
+          }
+          if (venceu) return [{ msg: "bmb_vitoria", vars: { total: fmtNum(depois.pontos), vitorias: fmtVit(depois.vitorias) } }];
+          return [];
+        },
+        participa: (r) => num(r.partidas) > 0,
+        ordem: (a, b) => num(b.pontos) - num(a.pontos),
+        topo: (r) => `${r.nome} ${fmtNum(r.pontos)}`
+      },
+      snk: {
+        nome: "Snake Vibe",
+        tabela: "snk_ranking",
+        apelidos: ["snake", "snk", "snakevibe", "cobra"],
+        chave: (r) => r.nome_key,
+        detectar(antes, depois) {
+          if (!sobe(antes, depois, "vitorias")) return [];
+          return [{ msg: "snk_vitoria", vars: { vitorias: fmtVit(depois.vitorias) } }];
+        },
+        participa: (r) => num(r.partidas) > 0,
+        ordem: (a, b) => num(b.vitorias) - num(a.vitorias),
+        topo: (r) => `${r.nome} ${fmtNum(r.vitorias)}v`
+      }
+    };
+  }
+});
+
+// src/commands/TopCommand.js
+var TopCommand_default;
+var init_TopCommand = __esm({
+  "src/commands/TopCommand.js"() {
+    init_jogos();
+    TopCommand_default = {
+      name: "top",
+      // Command name
+      /**
+       * !top [jogo] [modo]  — mostra o top 5 de um jogo do RAV.GAMES.
+       * Ex.: !top flappy · !top 21 · !top animales 2 · !top sinuca cpu
+       */
+      async execute(bot2, xatID, message, from) {
+        const rk = bot2.ranking;
+        if (!rk?.sb) return bot2.reply("O ranking n\xE3o est\xE1 conectado.", xatID, from);
+        const [jogoTxt, extra] = message.trim().split(/\s+/);
+        const id = acharJogo(jogoTxt || "flappy");
+        if (!id) {
+          const nomes = Object.values(JOGOS).map((j) => j.apelidos[0]).join(", ");
+          return bot2.reply(`Jogo n\xE3o encontrado. Use: ${bot2.state.settings.char}top ${nomes}`, xatID, from);
+        }
+        const jogo = JOGOS[id];
+        let grupo, rotulo = jogo.nome, linhaTxt = jogo.topo;
+        if (jogo.grupos) {
+          grupo = jogo.grupos.includes((extra || "").toLowerCase()) ? extra.toLowerCase() : jogo.grupos[0];
+          rotulo += ` (${grupo === "cpu" ? "vs CPU" : grupo})`;
+          linhaTxt = jogo.topoGrupo(grupo);
+        } else if (jogo.grupo) {
+          grupo = String(Number(extra) || 1);
+          rotulo += ` modo ${grupo}`;
+        }
+        const lista = rk.lista(id, grupo).slice(0, 5);
+        if (!lista.length) return bot2.reply(`Ningu\xE9m no ranking de ${rotulo} ainda.`, xatID, from);
+        const texto = `Top ${rotulo}: ` + lista.map((r, i) => `${i + 1}\xBA ${linhaTxt(r)}`).join(" | ");
+        await bot2.reply(texto, xatID, from);
+      }
+    };
+  }
+});
+
+// src/commands/WelcomeMsgCommand.js
+var WelcomeMsgCommand_default;
+var init_WelcomeMsgCommand = __esm({
+  "src/commands/WelcomeMsgCommand.js"() {
+    WelcomeMsgCommand_default = {
+      name: "welcomemsg",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `The current welcome message is: ${bot2.state.settings.welcome_msg}. Options: {chatname} {chatid} {user} {name} {uid}.`,
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ welcome_msg: message });
+        await bot2.reply(
+          `Welcome message updated to: ${message}`,
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/WelcomeTypeCommand.js
+var WelcomeTypeCommand_default;
+var init_WelcomeTypeCommand = __esm({
+  "src/commands/WelcomeTypeCommand.js"() {
+    WelcomeTypeCommand_default = {
+      name: "welcometype",
+      // Command name
+      /**
+       * Executes the command.
+       * @param {Bot} bot - Bot instance
+       * @param {string} xatID - User ID
+       * @param {string} message - Message
+       * @param {string} from - Source (main, pc, pm)
+       */
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!message) {
+          return await bot2.reply(
+            `The current welcome type is: *${bot2.state.settings.welcome_type.toUpperCase()}*. To change, use *!welcome PC* or *!welcome PM*.`,
+            xatID,
+            from
+          );
+        }
+        const normalizedMessage = message.trim().toLowerCase();
+        if (!["pc", "pm"].includes(normalizedMessage)) {
+          return await bot2.reply(
+            "Invalid command! Use *!welcome PC* or *!welcome PM*.",
+            xatID,
+            from
+          );
+        }
+        await bot2.updateDb({ welcome_type: normalizedMessage });
+        await bot2.reply(
+          `Welcome message type updated to: *${normalizedMessage.toUpperCase()}*`,
+          xatID,
+          from
+        );
+      }
+    };
+  }
+});
+
+// src/commands/_all.js
+var all_default2;
+var init_all2 = __esm({
+  "src/commands/_all.js"() {
+    init_AnunciosCommand();
+    init_AvatarCommand();
+    init_CharCommand();
+    init_ClearCommand();
+    init_CommandsCommand();
+    init_HomeCommand();
+    init_IdCommand();
+    init_InfoCommand();
+    init_ModCommand();
+    init_NickCommand();
+    init_PcbackCommand();
+    init_PingCommand();
+    init_PstyleCommand();
+    init_RegCommand();
+    init_RestartCommand();
+    init_SayCommand();
+    init_StatusCommand();
+    init_StealthCommand();
+    init_TopCommand();
+    init_WelcomeMsgCommand();
+    init_WelcomeTypeCommand();
+    all_default2 = [
+      AnunciosCommand_default,
+      AvatarCommand_default,
+      CharCommand_default,
+      ClearCommand_default,
+      CommandsCommand_default,
+      HomeCommand_default,
+      IdCommand_default,
+      InfoCommand_default,
+      ModCommand_default,
+      NickCommand_default,
+      PcbackCommand_default,
+      PingCommand_default,
+      PstyleCommand_default,
+      RegCommand_default,
+      RestartCommand_default,
+      SayCommand_default,
+      StatusCommand_default,
+      StealthCommand_default,
+      TopCommand_default,
+      WelcomeMsgCommand_default,
+      WelcomeTypeCommand_default
+    ];
+  }
+});
+
+// src/core/CommandHandler.js
+var CommandHandler;
+var init_CommandHandler = __esm({
+  "src/core/CommandHandler.js"() {
+    init_all2();
+    CommandHandler = class {
+      /**
+       * Creates a CommandHandler instance.
+       * @param {Object} bot Bot instance.
+       */
+      constructor(bot2) {
+        this.bot = bot2;
+        this.commands = /* @__PURE__ */ new Map();
+      }
+      /**
+       * Initializes the command handler by loading all commands.
+       * @return {Promise<void>}
+       */
+      async init() {
+        for (const command of all_default2) {
+          const { name, execute } = command;
+          if (name && typeof execute === "function") {
+            this.commands.set(name.toLowerCase(), command);
+          }
+        }
+        this.bot.commands = this.commands;
+      }
+      /**
+       * Handles a command message.
+       * @param {string} text Command message (e.g. "/cmd args").
+       * @param {number|string} xatID User ID.
+       * @param {string} [from] Source (default 'main').
+       * @return {Promise<void>}
+       */
+      async handle(text, xatID, from = "main") {
+        const [cmd, ...args] = text.split(" ");
+        const commandName = cmd.slice(1).toLowerCase();
+        if (this.commands.has(commandName)) {
+          await this.commands.get(commandName).execute(this.bot, xatID, args.join(" "), from);
+        }
+      }
+    };
+  }
+});
+
+// src/models/Settings.js
+import { DataTypes } from "sequelize";
+var Settings;
+var init_Settings = __esm({
+  "src/models/Settings.js"() {
+    init_Database();
+    Settings = sequelize.define("settings", {
+      maxKicks: {
+        type: DataTypes.INTEGER,
+        defaultValue: 3
+      },
+      banDurationHours: {
+        type: DataTypes.INTEGER,
+        defaultValue: 1
+      },
+      capsLockMax: {
+        type: DataTypes.INTEGER,
+        defaultValue: 6
+      },
+      linesMax: {
+        type: DataTypes.INTEGER,
+        defaultValue: 4
+      },
+      maxLetters: {
+        type: DataTypes.INTEGER,
+        defaultValue: 8
+      },
+      maxSmilies: {
+        type: DataTypes.INTEGER,
+        defaultValue: 4
+      },
+      modFilters: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      capsLockDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      floodDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      inappDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      spamDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      spamSmiliesDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      linkDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      openAiDetect: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: true
+      },
+      linkWhitelist: {
+        type: DataTypes.STRING,
+        defaultValue: "xat.wiki,xatblog.net,xatimg.com,xat.com,google.com,facebook.com,instagram.com,twitter.com,discord.gg,youtube.com"
+      },
+      char: {
+        type: DataTypes.STRING,
+        defaultValue: "!"
+      },
+      welcome_msg: {
+        type: DataTypes.STRING,
+        defaultValue: "Welcome to {chatname}, {name}!"
+      },
+      welcome_type: {
+        type: DataTypes.STRING,
+        defaultValue: "pm"
+      },
+      nick: {
+        type: DataTypes.STRING,
+        defaultValue: "Bot"
+      },
+      stealth: {
+        type: DataTypes.STRING,
+        defaultValue: "disable"
+      },
+      status: {
+        type: DataTypes.STRING,
+        defaultValue: "xat.com"
+      },
+      avatar: {
+        type: DataTypes.STRING,
+        defaultValue: "171"
+      },
+      pcback: {
+        type: DataTypes.STRING,
+        defaultValue: "https://i.thuk.space/pcback.jpg"
+      },
+      home: {
+        type: DataTypes.STRING,
+        defaultValue: "xat.com"
+      },
+      pstyle_image: {
+        type: DataTypes.STRING,
+        defaultValue: "https://i.thuk.space/tucco.gif"
+      },
+      pstyle_color: {
+        type: DataTypes.STRING,
+        defaultValue: "#000000"
+      },
+      pstyle_icons: {
+        type: DataTypes.STRING,
+        defaultValue: "true"
+      },
+      pstyle_grad: {
+        type: DataTypes.STRING,
+        defaultValue: "pg1"
+      },
+      statusfx_effect: {
+        type: DataTypes.STRING,
+        defaultValue: "1"
+      },
+      statusfx_speed: {
+        type: DataTypes.STRING,
+        defaultValue: "3"
+      },
+      statusfx_status2: {
+        type: DataTypes.STRING,
+        defaultValue: ""
+      },
+      statusfx_wave_frequency: {
+        type: DataTypes.STRING,
+        defaultValue: "5"
+      },
+      avatareffect: {
+        type: DataTypes.STRING,
+        defaultValue: ""
+      },
+      avatarframe: {
+        type: DataTypes.STRING,
+        defaultValue: "none"
+      },
+      avatarspeed: {
+        type: DataTypes.STRING,
+        defaultValue: "13"
+      },
+      avatarcolor: {
+        type: DataTypes.STRING,
+        defaultValue: "#FFFFFF"
+      },
+      pcplus: {
+        type: DataTypes.STRING,
+        defaultValue: "off"
+      }
+    }, {
+      timestamps: false
+    });
+  }
+});
+
+// src/api/OpenAI.js
+import axios2 from "axios";
+var OpenAI;
+var init_OpenAI = __esm({
+  "src/api/OpenAI.js"() {
+    OpenAI = class {
+      /**
+       * Initializes OpenAI client using API key from state.
+       */
+      constructor(state) {
+        this.state = state;
+        this.baseUrl = "https://api.openai.com/v1/";
+        this.apiKey = this.state.envData.openaiApiKey;
+        this.client = axios2.create({
+          baseURL: this.baseUrl,
+          headers: {
+            "Authorization": `Bearer ${this.apiKey}`,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          }
+        });
+      }
+      /**
+       * Sends input to OpenAI moderation endpoint.
+       * @param {string|string[]} input Text or array of texts to moderate.
+       * @return {Promise<Object>} OpenAI API moderation response.
+       */
+      async moderate(input) {
+        try {
+          const response = await this.client.post(
+            "moderations",
+            {
+              model: "omni-moderation-latest",
+              input
+            }
+          );
+          return response.data;
+        } catch (error) {
+          if (error.status === 401)
+            console.log("[OpenAI] Invalid token");
+          return { error: "Failed to moderate content" };
+        }
+      }
+      /**
+       * Parses moderation result into friendly boolean flags.
+       * @param {Object} result OpenAI moderation API response.
+       * @return {Object} Object with boolean flags for each moderation category.
+       */
+      static parseModerationResult(result) {
+        const r = result?.results?.[0] || {};
+        const c = r.categories || {};
+        return {
+          isFlagged: !!r.flagged,
+          isSexual: !!c["sexual"],
+          isSexualMinors: !!c["sexual/minors"],
+          isHarassment: !!c["harassment"],
+          isHarassmentThreatening: !!c["harassment/threatening"],
+          isHate: !!c["hate"],
+          isHateThreatening: !!c["hate/threatening"],
+          isIllicit: !!c["illicit"],
+          isIllicitViolent: !!c["illicit/violent"],
+          isSelfHarm: !!c["self-harm"],
+          isSelfHarmIntent: !!c["self-harm/intent"],
+          isSelfHarmInstructions: !!c["self-harm/instructions"],
+          isViolence: !!c["violence"],
+          isViolenceGraphic: !!c["violence/graphic"]
+        };
+      }
+    };
+  }
+});
+
+// src/core/Bot.js
+var Bot_exports = {};
+__export(Bot_exports, {
+  Bot: () => Bot
+});
+import { promises as fs } from "fs";
+var Bot;
+var init_Bot = __esm({
+  "src/core/Bot.js"() {
+    init_logger();
+    init_state();
+    init_websocket();
+    init_XatBlogAPI();
+    init_helpers();
+    init_PacketHandler();
+    init_CommandHandler();
+    init_Settings();
+    init_OpenAI();
+    init_config();
+    Bot = class {
+      /**
+       * Initializes the bot instance, handlers and WebSocket.
+       */
+      constructor() {
+        this.logger = setupLogger();
+        this.state = new BotState();
+        this.OpenAI = new OpenAI(this.state);
+        this.xatBlogAPI = new XatBlogAPI();
+        this.packetHandler = new PacketHandler(this);
+        this.commandHandler = new CommandHandler(this);
+        this.reconnectTimer = null;
+        this.reconnectAttempts = 0;
+        this.listeners = { ready: [] };
+        this.init();
+      }
+      /**
+       * Initializes the bot, loads settings, logs in,
+       * and connects to the chat server.
+       */
+      async init() {
+        try {
+          await this.getFromDb();
+          if (!this.state.settings) {
+            await Settings.create({
+              id: 1,
+              modFilters: envBool("MODERACAO", false),
+              welcome_msg: process.env.BOAS_VINDAS || "off"
+            });
+            await this.getFromDb();
+          }
+          await this.applyEnvSettings();
+          await this.getChatInfo();
+          await this.packetHandler.init();
+          await this.commandHandler.init();
+          try {
+            const data = await fs.readFile("./badwords.json", "utf-8");
+            const allBadwords = JSON.parse(data);
+            const lang = (this.state.envData.language || "en").toLowerCase();
+            if (lang === "all") {
+              const merged = Object.values(allBadwords).flat();
+              this.state.badwords = Array.from(new Set(merged.map((w) => (w || "").trim().toLowerCase()).filter(Boolean)));
+            } else {
+              this.state.badwords = allBadwords[lang] || allBadwords["en"] || [];
+            }
+          } catch (e) {
+          }
+          await this.login();
+          await this.connect();
+          await this.keepRunning();
+        } catch (error) {
+          this.logger.error(`Init error: ${error.message} - ${error.stack}`);
+          process.exit(1);
+        }
+      }
+      /**
+       * Log in to xat.
+       */
+      async login() {
+        var loginData;
+        try {
+          loginData = JSON.parse(await fs.readFile(LOGIN_FILE, "utf-8"));
+        } catch {
+        }
+        if (loginData?.i === void 0) {
+          this.state.isLoggingIn = true;
+        } else {
+          this.state.loginInfo = loginData;
+        }
+      }
+      /**
+       * Establishes a WebSocket connection.
+       * @param {number} room - Chat ID
+       */
+      async connect(room = 0) {
+        this.state.ws = WebSocketData(this, room);
+      }
+      /**
+       * Reconnects after an unexpected disconnect, waiting longer each time
+       * (3s, 6s, 12s ... up to 60s) so xat does not get hammered.
+       */
+      scheduleReconnect() {
+        if (this.reconnectTimer) return;
+        const delay = Math.min(6e4, 3e3 * 2 ** this.reconnectAttempts);
+        this.reconnectAttempts++;
+        this.logger.info(`Conex\xE3o caiu. Tentando de novo em ${Math.round(delay / 1e3)}s...`);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          this.connect();
+        }, delay);
+      }
+      /**
+       * Called when the bot is fully inside the chat.
+       */
+      onReady() {
+        const first = !this.state.wasReady;
+        this.state.wasReady = true;
+        this.state.inChat = true;
+        this.reconnectAttempts = 0;
+        this.logger.info(`Bot conectado no chat ${this.state.chatInfo.name || this.state.chatInfo.id}.`);
+        for (const fn of this.listeners.ready) {
+          try {
+            fn(first);
+          } catch (e) {
+            this.logger.error(`ready listener: ${e.message}`);
+          }
+        }
+      }
+      on(event, fn) {
+        (this.listeners[event] ||= []).push(fn);
+      }
+      /**
+       * Applies bot look (nick, status, avatar, home) from environment variables,
+       * so it survives redeploys even without a persistent disk.
+       */
+      async applyEnvSettings() {
+        const map = {
+          BOT_NICK: "nick",
+          BOT_STATUS: "status",
+          BOT_AVATAR: "avatar",
+          BOT_HOME: "home",
+          BOT_PCBACK: "pcback"
+        };
+        const update = {};
+        for (const [env, field] of Object.entries(map)) {
+          const v = process.env[env];
+          if (v !== void 0 && v !== "" && v !== this.state.settings[field]) update[field] = v;
+        }
+        if (process.env.MODERACAO !== void 0 && process.env.MODERACAO !== "") {
+          const on = envBool("MODERACAO", false);
+          if (on !== Boolean(this.state.settings.modFilters)) update.modFilters = on;
+        }
+        if (process.env.BOAS_VINDAS !== void 0 && process.env.BOAS_VINDAS !== "" && process.env.BOAS_VINDAS !== this.state.settings.welcome_msg) {
+          update.welcome_msg = process.env.BOAS_VINDAS;
+        }
+        if (Object.keys(update).length) await this.updateDb(update);
+      }
+      /**
+       * Sends a packet to xat.
+       * @param {string} name - Packet name
+       * @param {object} data - Packet data
+       */
+      async send(name, data) {
+        if (!this.state.ws) return;
+        try {
+          let packet = `<${name} `;
+          for (const [key, value] of Object.entries(data)) {
+            if (value !== false && value !== void 0 && value !== null) {
+              packet += `${key}="${sanitize(value.toString())}" `;
+            }
+          }
+          packet += packet.endsWith(" ") ? "/>" : " />";
+          this.logger.info(`>> ${packet}`);
+          this.state.ws.send(packet + "\0");
+        } catch (error) {
+          this.logger.error(`Send error: ${error.message} - ${error.stack}`);
+        }
+      }
+      /**
+       * Retrieves about the current chat.
+       */
+      async getChatInfo() {
+        if (this.state.envData.chatId) {
+          this.state.chatInfo = { id: this.state.envData.chatId, name: this.state.envData.chat || String(this.state.envData.chatId) };
+          return;
+        }
+        const data = await this.xatBlogAPI.chatInfo(this.state.envData.chat);
+        if (!data?.chat?.id) {
+          this.logger.error(`Chat "${this.state.envData.chat}" n\xE3o encontrado. Confira BOT_CHAT ou defina BOT_CHAT_ID com o n\xFAmero do chat.`);
+          process.exit(1);
+        }
+        this.state.chatInfo = data.chat;
+      }
+      /**
+       * Reply to a message.
+       * @param {string} message - Message
+       * @param {string} to - User ID
+       */
+      async reply(message, userId, to) {
+        if (to === "pm") {
+          return await this.sendPM(message, userId);
+        } else if (to === "pc") {
+          return await this.sendPC(message, userId);
+        }
+        await this.sendMessage(message);
+      }
+      /**
+       * Sends a PC to a user.
+       * @param {string} message - Message
+       * @param {number} userId - User ID
+       */
+      async sendPC(message, userId) {
+        await this.send("p", {
+          u: userId,
+          t: message,
+          s: 2,
+          d: this.state.loginInfo.i
+        });
+      }
+      /**
+       * Sends a PM to a user.
+       * @param {string} message - Message
+       * @param {number} userId - User ID
+       */
+      async sendPM(message, userId) {
+        await this.send("p", {
+          u: userId,
+          t: message
+        });
+      }
+      /**
+       * Sends a message to the chat room.
+       * @param {string} message - Message
+       */
+      async sendMessage(message) {
+        await this.send("m", {
+          t: message,
+          u: this.state.loginInfo.i
+        });
+      }
+      /**
+       * Restart xat bot.
+       */
+      async restart() {
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        const old = this.state.ws;
+        if (old && old.readyState === 1) await this.send("C", {});
+        this.state.isConnected = false;
+        this.state.inChat = false;
+        this.state.ws = null;
+        try {
+          old?.terminate();
+        } catch {
+        }
+        this.connect();
+      }
+      /**
+       * Force the bot to relogin.
+       */
+      async relogin() {
+        await this.send("v", {
+          n: this.state.loginInfo.i,
+          p: 0
+        });
+      }
+      /**
+       * Load data from settings.
+       */
+      async getFromDb() {
+        this.state.settings = await Settings.findOne({
+          where: { id: 1 }
+        });
+      }
+      /**
+       * Update fields on database.
+       * @param {object} toUpdate 
+       */
+      async updateDb(toUpdate) {
+        try {
+          await Settings.update(toUpdate, {
+            where: { id: 1 }
+          });
+          await this.getFromDb();
+        } catch (error) {
+          this.logger.error(`Error updating settings: ${error} - ${error.stack}`);
+        }
+      }
+      /**
+       * Kicks a user.
+       * @param {number} userId - User ID to kick.
+       * @param {string} [reason=''] - Reason for kick.
+       * @param {string} [sound=''] - Optional sound string.
+       */
+      async kick(userId, reason = "", sound = "") {
+        const maxKicks = Number(this.state.settings.maxKicks);
+        const banDurationHours = Number(this.state.settings.banDurationHours);
+        const user = this.state.getUser(userId);
+        if (!user || user.isMod() || user.isOwner() || user.isMain()) return;
+        if (maxKicks > 0 && banDurationHours > 0) {
+          const kicks = this.state.incrementKick(userId);
+          reason += ` [${kicks}/${maxKicks}]`;
+          if (kicks >= maxKicks) {
+            this.state.resetKicks(userId);
+            return this.ban(userId, banDurationHours, reason);
+          }
+        }
+        this.send("c", {
+          p: reason + sound,
+          u: userId,
+          t: "/k"
+        });
+      }
+      /**
+       * Bans a user for a specified number of hours.
+       * @param {number} userId - User ID to ban.
+       * @param {number} hours - Duration in hours.
+       * @param {string} reason - Reason for ban.
+       * @param {string} [type='g'] - Ban type (default global).
+       * @param {string} [gamebanid=''] - Optional gameban ID.
+       */
+      async ban(userId, hours, reason, type = "g", gamebanid = "") {
+        if (hours < 0) hours = 1;
+        const seconds = hours * 3600;
+        const packet = {
+          p: reason,
+          u: userId,
+          t: `/${type}${seconds}`
+        };
+        if (gamebanid) packet.w = gamebanid;
+        this.send("c", packet);
+      }
+      /**
+       * Unbans a user.
+       * @param {number} userId - User ID to unban.
+       */
+      async unban(userId) {
+        this.send("c", {
+          u: userId,
+          t: "/u"
+        });
+      }
+      /**
+       * Changes a user's rank.
+       * @param {number} userId - User ID.
+       * @param {string} rank - Rank string: 'owner', 'moderator', 'member', 'guest'.
+       */
+      async giveRank(userId, rank) {
+        const rankCmd = {
+          owner: "/M",
+          moderator: "/m",
+          member: "/e",
+          guest: "/r"
+        };
+        if (!rankCmd[rank]) return;
+        this.send("c", {
+          u: userId,
+          t: rankCmd[rank]
+        });
+      }
+      /**
+       * Gives a temporary rank to a user.
+       * @param {number} userId - User ID.
+       * @param {string} rank - Rank string: 'owner', 'moderator', 'member'.
+       * @param {number} hours - Number of hours (1-24).
+       */
+      async giveTempRank(userId, rank, hours) {
+        if (!hours || hours < 1 || hours > 24) hours = 1;
+        const rankCmd = {
+          owner: "/mo",
+          moderator: "/m",
+          member: "/mb"
+        };
+        if (!rankCmd[rank]) return;
+        await this.sendPC(`${rankCmd[rank]}${hours}`, userId);
+      }
+      /**
+       * Moderation filter based on OpenAI.
+       * @param {number} userId - User ID
+       * @param {string} message - Message to check
+       */
+      async moderationFilters(userId, message) {
+        if (!message || !userId) return;
+        const capsLockDetect = this.state.settings.capsLockDetect ?? true;
+        const capsLockMax = Number(this.state.settings.capsLockMax) || 5;
+        const floodDetect = this.state.settings.floodDetect ?? true;
+        const linesMax = Number(this.state.settings.linesMax) || 4;
+        const spamDetect = this.state.settings.spamDetect ?? true;
+        const maxLetters = Number(this.state.settings.maxLetters) || 4;
+        const spamSmiliesDetect = this.state.settings.spamSmiliesDetect ?? true;
+        const maxSmilies = Number(this.state.settings.maxSmilies) || 4;
+        const linkDetect = this.state.settings.linkDetect ?? true;
+        const openAiDetect = this.state.settings.openAiDetect ?? true;
+        const inappDetect = this.state.settings.inappDetect ?? true;
+        const linkWhitelist = (this.state.settings.linkWhitelist || "").split(",").map((s) => s.trim()).filter(Boolean);
+        const now = Date.now();
+        let reason = null;
+        if (capsLockDetect) {
+          const text = message.replace(/\s*\([^)]*\)/g, "").trim();
+          const caps = (text.match(/\b[A-Z]{2,}\b/g) || []).length;
+          if (caps > capsLockMax)
+            reason = `Too many words in caps (${caps}/${capsLockMax} allowed)`;
+        }
+        if (!reason && floodDetect) {
+          if (this.state.lastMessageUserId !== userId || now - this.state.lastMessageTimestamp > 3e4)
+            this.state.usersFlood[userId] = 1;
+          else
+            this.state.usersFlood[userId] = (this.state.usersFlood[userId] || 0) + 1;
+          if (this.state.lastMessageUserId !== null && this.state.lastMessageUserId !== userId)
+            this.state.usersFlood[this.state.lastMessageUserId] = 0;
+          this.state.lastMessageUserId = userId;
+          this.state.lastMessageTimestamp = now;
+          if (this.state.usersFlood[userId] > linesMax) {
+            this.state.usersFlood[userId] = 0;
+            reason = `Flood detected: limit is ${linesMax} consecutive messages`;
+          }
+        }
+        if (!reason && spamDetect) {
+          const text = message.replace(/\s*\([^)]*\)/g, "").trim();
+          for (const word of text.split(" ")) {
+            const w = word.toLowerCase().replace(/[- =+*~.,?!|&%\[\]{}k]/g, "");
+            if (w && new RegExp(`(.)\\1{${maxLetters},}`).test(w)) {
+              reason = `Repeated letters detected (max ${maxLetters} consecutive)`;
+              break;
+            }
+          }
+        }
+        if (!reason && spamSmiliesDetect) {
+          const text = message.toLowerCase().replace(/[^a-z :()]/g, "");
+          const smilies = [":)", ":d", ":p", ";)", ":s", ":$", ":@", ":'(", ":-*", ":("];
+          let smilieCount = 0;
+          for (const word of text.split(" ")) {
+            if (word) {
+              if (word.startsWith("(") && !word.includes(" ")) smilieCount++;
+              if (smilies.includes(word)) smilieCount++;
+            }
+          }
+          if (smilieCount > maxSmilies)
+            reason = `Too many smilies. Limit is ${maxSmilies} per message`;
+        }
+        if (!reason && linkDetect) {
+          const text = message.toLowerCase();
+          let allowed = false;
+          for (const wl of linkWhitelist) if (wl && text.includes(wl)) allowed = true;
+          if (!allowed && /(https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})/i.test(text))
+            reason = "Links are not allowed in chat";
+        }
+        if (!reason && inappDetect && this.state.badwords.length > 0) {
+          const msgNorm = message.toLowerCase().normalize("NFKC");
+          for (const wordRaw of this.state.badwords) {
+            const word = (wordRaw || "").trim();
+            if (!word) continue;
+            let pattern;
+            if (word.includes(" ")) {
+              const part = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ +/g, "[\\s\\p{P}]+");
+              pattern = new RegExp(`\\b${part}\\b`, "iu");
+            } else {
+              pattern = new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "iu");
+            }
+            if (pattern.test(msgNorm)) {
+              reason = `Inappropriate language detected`;
+              break;
+            }
+          }
+        }
+        if (!reason && openAiDetect) {
+          try {
+            const result = await this.OpenAI.moderate(message);
+            const flags = this.OpenAI.constructor.parseModerationResult(result);
+            if (flags.isFlagged) {
+              const flagged = Object.entries(flags).filter(([k, v]) => k !== "isFlagged" && v === true).map(([k]) => k.replace(/^is/, ""));
+              reason = `${flagged.join(", ") || "No reason"}`;
+            }
+          } catch (e) {
+          }
+        }
+        if (reason) {
+          await this.kick(userId, reason);
+          return;
+        }
+      }
+      /**
+       * Keeps the bot running and run tasks.
+       */
+      async keepRunning() {
+        runIfConnected(() => this.state.ws.ping(), this, 3e4);
+        setInterval(() => {
+          const ws = this.state.ws;
+          if (!ws || ws.readyState !== 1) return;
+          if (Date.now() - (this.state.lastPong || 0) > 12e4) {
+            this.logger.info("Sem resposta do xat h\xE1 2 minutos, reconectando...");
+            ws.terminate();
+          }
+        }, 3e4);
+        runIfConnected(() => this.send("ping", []), this, 6e4);
+        runIfConnected(() => this.send("c", {
+          u: this.state.loginInfo.i,
+          t: "/KEEPALIVE"
+        }), this, 9e5);
+      }
+      /**
+       * Checks if a user has enough permissions.
+       * @param {number} uid - User ID
+       * @param {string} from - Source (main, pc, pm)
+       * @returns {boolean} - True or False
+       */
+      hasPermission(uid, from) {
+        const hasPermission = this.state.envData.owners?.includes(Number(uid));
+        if (!hasPermission) {
+          this.reply(
+            "You can not use this command.",
+            uid,
+            from === "main" ? "pm" : from
+          );
+          return false;
+        }
+        return true;
+      }
+    };
+  }
+});
+
+// src/ranking/RankingWatcher.js
+var RankingWatcher_exports = {};
+__export(RankingWatcher_exports, {
+  RankingWatcher: () => RankingWatcher
+});
+import { readFileSync } from "fs";
+import { createClient } from "@supabase/supabase-js";
+import WebSocket2 from "ws";
+function carregarMensagens(logger) {
+  try {
+    const arq = JSON.parse(readFileSync("./mensagens.json", "utf-8"));
+    return { ...MENSAGENS_PADRAO, ...arq };
+  } catch (e) {
+    if (e.code !== "ENOENT") logger.error(`mensagens.json com erro (${e.message}). Usando as mensagens padr\xE3o.`);
+    return { ...MENSAGENS_PADRAO };
+  }
+}
+var MENSAGENS_PADRAO, RankingWatcher;
+var init_RankingWatcher = __esm({
+  "src/ranking/RankingWatcher.js"() {
+    init_jogos();
+    init_config();
+    MENSAGENS_PADRAO = {
+      flappy_recorde: "{nome} fez {pontos} pontos no Flappy DJ! Novo recorde pessoal ({pos}\xBA no ranking)",
+      r21_vitoria: "{nome} fez 21 e venceu! Agora tem {vitorias} no 21 ({pos}\xBA no ranking)",
+      mem_recorde: "{nome} terminou a Mem\xF3ria em {tempo}, novo recorde pessoal ({pos}\xBA no ranking)",
+      anm_recorde: "{nome} fez {tempo} no Animales modo {modo}, novo recorde pessoal ({pos}\xBA no modo {modo})",
+      sin_online: "{nome} venceu uma partida de Sinuca online! {vitorias} online ({pos}\xBA)",
+      sin_cpu: "{nome} venceu a CPU na Sinuca! {vitorias} contra a CPU ({pos}\xBA)",
+      bmb_pontos: "{nome} fez {delta} pontos no Bomber! Total: {total} ({pos}\xBA no ranking)",
+      bmb_pontos_vitoria: "{nome} venceu no Bomber e fez {delta} pontos! Total: {total} ({pos}\xBA no ranking)",
+      bmb_vitoria: "{nome} venceu uma partida no Bomber! ({pos}\xBA no ranking)",
+      snk_vitoria: "{nome} venceu no Snake Vibe! {vitorias} ({pos}\xBA no ranking)"
+    };
+    RankingWatcher = class {
+      constructor(bot2, opts = {}) {
+        this.bot = bot2;
+        this.logger = bot2.logger;
+        this.url = opts.url ?? process.env.SUPABASE_URL;
+        this.key = opts.key ?? process.env.SUPABASE_KEY;
+        this.mensagens = carregarMensagens(this.logger);
+        this.ativo = envBool("ANUNCIAR", true);
+        this.soTop = Number(process.env.ANUNCIAR_SO_TOP) || 0;
+        this.intervalo = Math.max(800, Number(process.env.ANUNCIO_INTERVALO_MS) || 2e3);
+        const lista = (process.env.ANUNCIAR_JOGOS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+        this.jogosAtivos = new Set(lista.length ? lista : Object.keys(JOGOS));
+        this.cache = {};
+        this.pronto = {};
+        for (const id of Object.keys(JOGOS)) {
+          this.cache[id] = /* @__PURE__ */ new Map();
+          this.pronto[id] = false;
+        }
+        this.fila = [];
+        this.enviando = false;
+        this.canal = null;
+        this.ultimoJoin = 0;
+      }
+      /** Liga a escuta. Sem SUPABASE_URL/SUPABASE_KEY o bot roda só como bot normal. */
+      async iniciar() {
+        if (!this.url || !this.key) {
+          this.logger.info("SUPABASE_URL/SUPABASE_KEY n\xE3o definidos: an\xFAncios de ranking desligados.");
+          return;
+        }
+        this.sb = createClient(this.url, this.key, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          realtime: { transport: WebSocket2, params: { eventsPerSecond: 20 } }
+        });
+        await this.carregarTudo();
+        this.assinar();
+        setInterval(() => this.vigiarCanal(), 6e4);
+        setInterval(() => this.esvaziarFila(), this.intervalo);
+        this.logger.info(`Ranking: ouvindo ${Object.keys(JOGOS).length} jogos. An\xFAncios ${this.ativo ? "ligados" : "desligados"}.`);
+      }
+      async carregarTabela(id) {
+        const jogo = JOGOS[id];
+        const { data, error } = await this.sb.from(jogo.tabela).select("*").limit(1e4);
+        if (error) {
+          this.logger.error(`Ranking: n\xE3o consegui ler ${jogo.tabela} (${error.message}).`);
+          return false;
+        }
+        const m = /* @__PURE__ */ new Map();
+        for (const r of data || []) m.set(jogo.chave(r), r);
+        this.cache[id] = m;
+        this.pronto[id] = true;
+        return true;
+      }
+      async carregarTudo() {
+        await Promise.all(Object.keys(JOGOS).map((id) => this.carregarTabela(id)));
+      }
+      assinar() {
+        if (this.canal) {
+          try {
+            this.sb.removeChannel(this.canal);
+          } catch {
+          }
+        }
+        let canal = this.sb.channel(`rav-xat-bot-${Date.now()}`);
+        for (const [id, jogo] of Object.entries(JOGOS)) {
+          canal = canal.on("postgres_changes", { event: "*", schema: "public", table: jogo.tabela }, (p) => this.processar(id, p));
+        }
+        this.canal = canal.subscribe((status, err) => {
+          if (status === "SUBSCRIBED") {
+            this.ultimoJoin = Date.now();
+            this.logger.info("Ranking: tempo real conectado.");
+            this.carregarTudo();
+          } else if (status !== "CLOSED") {
+            this.logger.error(`Ranking: tempo real ${status}${err ? ` (${err.message || err})` : ""}.`);
+          }
+        });
+      }
+      vigiarCanal() {
+        if (!this.canal) return;
+        const st = this.canal.state;
+        if (st !== "joined" && Date.now() - this.ultimoJoin > 5 * 6e4) {
+          this.logger.info(`Ranking: canal em "${st}" h\xE1 muito tempo, assinando de novo.`);
+          this.ultimoJoin = Date.now();
+          this.assinar();
+        }
+      }
+      /**
+       * Recebe uma mudança do Supabase (INSERT/UPDATE/DELETE) de um jogo.
+       * Exposto para os testes.
+       */
+      processar(id, payload) {
+        const jogo = JOGOS[id];
+        const tipo = payload.eventType;
+        const cache = this.cache[id];
+        if (tipo === "DELETE") {
+          const old = payload.old || {};
+          const k2 = (() => {
+            try {
+              return jogo.chave(old);
+            } catch {
+              return null;
+            }
+          })();
+          if (k2 && !String(k2).includes("undefined") && cache.has(k2)) cache.delete(k2);
+          else this.carregarTabela(id);
+          return [];
+        }
+        const depois = payload.new;
+        if (!depois) return [];
+        const k = jogo.chave(depois);
+        const antes = cache.get(k);
+        cache.set(k, depois);
+        if (!this.pronto[id]) return [];
+        const eventos = jogo.detectar(antes, depois) || [];
+        const textos = [];
+        for (const ev of eventos) {
+          const pos = this.posicao(id, depois, ev.grupo);
+          if (this.soTop && (!pos || pos > this.soTop)) continue;
+          const texto = this.montar(ev.msg, { nome: depois.nome || depois.nome_key, jogo: jogo.nome, pos, ...ev.vars });
+          if (texto) textos.push(texto);
+        }
+        if (this.ativo && this.jogosAtivos.has(id)) {
+          for (const t of textos) this.enfileirar(t);
+        }
+        return textos;
+      }
+      /** Lista ordenada do ranking (para posição e para o !top). */
+      lista(id, grupo) {
+        const jogo = JOGOS[id];
+        let linhas = [...this.cache[id].values()];
+        if (jogo.grupos) {
+          const g = grupo || jogo.grupos[0];
+          return linhas.filter((r) => jogo.participaGrupo(r, g)).sort(jogo.ordemGrupo(g));
+        }
+        if (jogo.grupo && grupo != null) linhas = linhas.filter((r) => jogo.grupo(r) === String(grupo));
+        return linhas.filter(jogo.participa).sort(jogo.ordem);
+      }
+      posicao(id, linha, grupo) {
+        const jogo = JOGOS[id];
+        const g = grupo ?? (jogo.grupo ? jogo.grupo(linha) : void 0);
+        const lista = this.lista(id, g);
+        const cmp = jogo.grupos ? jogo.ordemGrupo(g) : jogo.ordem;
+        const k = jogo.chave(linha);
+        if (!lista.some((r) => jogo.chave(r) === k)) return 0;
+        return lista.filter((r) => cmp(r, linha) < 0).length + 1;
+      }
+      montar(chaveMsg, vars) {
+        const modelo = this.mensagens[chaveMsg];
+        if (!modelo || String(modelo).trim().toLowerCase() === "off") return null;
+        return String(modelo).replace(/\{(\w+)\}/g, (m, v) => vars[v] ?? m);
+      }
+      enfileirar(texto) {
+        this.fila.push(texto);
+        if (this.fila.length > 30) this.fila.splice(0, this.fila.length - 30);
+      }
+      /** Uma mensagem por vez, com intervalo, para o xat não considerar flood. */
+      async esvaziarFila() {
+        if (this.enviando || !this.fila.length) return;
+        if (!this.bot.state.inChat) return;
+        this.enviando = true;
+        try {
+          const texto = this.fila.shift();
+          await this.bot.sendMessage(texto);
+          this.logger.info(`An\xFAncio: ${texto}`);
+        } catch (e) {
+          this.logger.error(`Falha ao anunciar: ${e.message}`);
+        } finally {
+          this.enviando = false;
+        }
+      }
+    };
+  }
+});
+
+// src/index.js
+init_config();
+import { config } from "dotenv";
+import http from "http";
+config();
+ensureDirs();
+var { sequelize: sequelize2 } = await Promise.resolve().then(() => (init_Database(), Database_exports));
+var { Bot: Bot2 } = await Promise.resolve().then(() => (init_Bot(), Bot_exports));
+var { RankingWatcher: RankingWatcher2 } = await Promise.resolve().then(() => (init_RankingWatcher(), RankingWatcher_exports));
+for (const v of ["BOT_USER", "BOT_APIKEY"]) {
+  if (!process.env[v]) console.error(`Falta a vari\xE1vel ${v}. Configure-a no painel da hospedagem (ou no .env).`);
+}
+if (!process.env.BOT_CHAT && !process.env.BOT_CHAT_ID) console.error("Falta BOT_CHAT (nome do chat) ou BOT_CHAT_ID.");
+await sequelize2.authenticate();
+await sequelize2.sync();
+var bot = new Bot2();
+bot.ranking = new RankingWatcher2(bot);
+bot.ranking.iniciar().catch((e) => bot.logger.error(`Ranking: ${e.message}`));
+if (process.env.PORT) {
+  http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ noChat: Boolean(bot.state.inChat), fila: bot.ranking.fila.length }));
+  }).listen(Number(process.env.PORT), () => bot.logger.info(`Status em http://0.0.0.0:${process.env.PORT}/`));
+}
+var sair = () => {
+  try {
+    bot.state.ws?.close();
+  } catch {
+  }
+  process.exit(0);
+};
+process.on("SIGTERM", sair);
+process.on("SIGINT", sair);
+process.on("unhandledRejection", (e) => bot.logger.error(`Erro n\xE3o tratado: ${e?.message || e}`));

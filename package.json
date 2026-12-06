@@ -1,0 +1,24 @@
+{
+    "name": "rav-xat-bot",
+    "description": "Bot de xat que anuncia o ranking do RAV.GAMES (baseado no free-xat-bot de @xlaming)",
+    "author": "xlaming",
+    "license": "MIT",
+    "version": "1.0.5",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "start": "node bot.js"
+    },
+    "dependencies": {
+        "@supabase/supabase-js": "^2.120.0",
+        "axios": "^1.9.0",
+        "dotenv": "^16.3.1",
+        "sequelize": "^6.37.5",
+        "sqlite3": "^5.1.7",
+        "winston": "^3.11.0",
+        "ws": "^8.14.2"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}
