@@ -1442,9 +1442,9 @@ var init_CommandsCommand = __esm({
        * @param {string} from - Source (main, pc, pm)
        */
       async execute(bot2, xatID, message, from) {
-        const commands = Array.from(bot2.commands.keys()).map((name) => name.charAt(0).toUpperCase() + name.slice(1)).join(", ");
+        const commands = [...bot2.commands.keys(), ...bot2.customCommands?.keys() || []].map((name) => name.charAt(0).toUpperCase() + name.slice(1)).join(", ");
         await bot2.reply(
-          `Available commands are: ${commands}`,
+          `Comandos: ${commands}`,
           xatID,
           from
         );
@@ -1471,7 +1471,7 @@ var init_HomeCommand = __esm({
         if (!bot2.hasPermission(xatID, from)) return;
         if (!message) {
           return await bot2.reply(
-            bot2.state.settings.home ? `The current home is: *${bot2.state.settings.home}*. To update it, send *!home [message]*. To clear, send *!home clear*.` : `Your home is currently empty. To update it, send *!home [message]*.`,
+            bot2.state.settings.home ? `The current home is: *${bot2.state.settings.home}*. To update it, send *home [message]*. To clear, send *home clear*.` : `Your home is currently empty. To update it, send *home [message]*.`,
             xatID,
             from
           );
@@ -1514,7 +1514,7 @@ var init_IdCommand = __esm({
       async execute(bot2, xatID, message, from) {
         if (!message) {
           return await bot2.reply(
-            "Usage: !id [xat username]",
+            `Uso: ${bot2.state.settings.char}id [nome xat]`,
             xatID,
             from
           );
@@ -1613,7 +1613,7 @@ var init_ModCommand = __esm({
           const [action, ...linkParts] = rest;
           const link = linkParts.join(" ");
           if (!action || !["add", "remove"].includes(action.toLowerCase()) || !link)
-            return await bot2.reply("Use: !mod linkwhitelist add|remove [link]", xatID, from);
+            return await bot2.reply("Use: *mod linkwhitelist add|remove [link]", xatID, from);
           const currentList = opts.linkWhitelist ? opts.linkWhitelist.split(",") : [];
           if (action.toLowerCase() === "add") {
             if (!currentList.includes(link)) currentList.push(link);
@@ -1666,7 +1666,7 @@ var init_NickCommand = __esm({
         if (!bot2.hasPermission(xatID, from)) return;
         if (!message) {
           return await bot2.reply(
-            `The current nick is: *${bot2.state.settings.nick}*. To change it, use !nick [new nick]`,
+            `The current nick is: *${bot2.state.settings.nick}*. To change it, use *nick [new nick]`,
             xatID,
             from
           );
@@ -1697,7 +1697,7 @@ var init_PcbackCommand = __esm({
         if (!bot2.hasPermission(xatID, from)) return;
         if (!message) {
           return await bot2.reply(
-            bot2.state.settings.pcback ? `The current pcback is: *${bot2.state.settings.pcback}*. To update it, send *!pcback [url]*. To clear, send *!pcback clear*.` : `Your pcback is currently empty. To update it, send *!pcback [message]*.`,
+            bot2.state.settings.pcback ? `The current pcback is: *${bot2.state.settings.pcback}*. To update it, send *pcback [url]*. To clear, send *pcback clear*.` : `Your pcback is currently empty. To update it, send *pcback [message]*.`,
             xatID,
             from
           );
@@ -1796,7 +1796,7 @@ var init_RegCommand = __esm({
       async execute(bot2, xatID, message, from) {
         if (!message) {
           return await bot2.reply(
-            "Usage: !reg [xat id]",
+            `Uso: ${bot2.state.settings.char}reg [id xat]`,
             xatID,
             from
           );
@@ -1827,7 +1827,7 @@ var init_RestartCommand = __esm({
       name: "restart",
       // Command name
       /**
-       * Executes the command.
+       * *restart — sai e entra de novo no chat (só donos do bot).
        * @param {Bot} bot - Bot instance
        * @param {string} xatID - User ID
        * @param {string} message - Message
@@ -1835,8 +1835,9 @@ var init_RestartCommand = __esm({
        */
       async execute(bot2, xatID, message, from) {
         if (!bot2.hasPermission(xatID, from)) return;
-        await bot2.sendMessage("Restarting... (backoff)", xatID);
-        await bot2.restart();
+        bot2.logger.info(`Restart pedido pelo ID ${xatID}.`);
+        await bot2.reply("Reiniciando o bot... volto em alguns segundos.", xatID, from);
+        setTimeout(() => bot2.restart(), 1500);
       }
     };
   }
@@ -1882,7 +1883,7 @@ var init_StatusCommand = __esm({
         if (!bot2.hasPermission(xatID, from)) return;
         if (!message) {
           return await bot2.reply(
-            bot2.state.settings.status ? `The current status is: *${bot2.state.settings.status}*. To update it, send *!status [message]*. To clear, send *!status clear*.` : `Your status is currently empty. To update it, send *!status [message]*.`,
+            bot2.state.settings.status ? `The current status is: *${bot2.state.settings.status}*. To update it, send *status [message]*. To clear, send *status clear*.` : `Your status is currently empty. To update it, send *status [message]*.`,
             xatID,
             from
           );
@@ -1927,7 +1928,7 @@ var init_StealthCommand = __esm({
         if (!bot2.hasPermission(xatID, from)) return;
         if (!message) {
           return await bot2.reply(
-            `Stealth mode is currently: ${bot2.state.settings.stealth === "enable" ? "*enabled*, To enable or disable it, use !stealth on/off." : "*disabled*, To enable or disable it, use !stealth on/off."}`,
+            `Stealth mode is currently: ${bot2.state.settings.stealth === "enable" ? "*enabled*, To enable or disable it, use *stealth on/off." : "*disabled*, To enable or disable it, use *stealth on/off."}`,
             xatID,
             from
           );
@@ -1935,7 +1936,7 @@ var init_StealthCommand = __esm({
         const normalizedMessage = message.toLowerCase();
         if (!["off", "on"].includes(normalizedMessage)) {
           return await bot2.reply(
-            "Invalid command! Use *!stealth on/off*.",
+            "Invalid command! Use *stealth on/off*.",
             xatID,
             from
           );
@@ -2187,7 +2188,7 @@ var init_WelcomeTypeCommand = __esm({
         if (!bot2.hasPermission(xatID, from)) return;
         if (!message) {
           return await bot2.reply(
-            `The current welcome type is: *${bot2.state.settings.welcome_type.toUpperCase()}*. To change, use *!welcome PC* or *!welcome PM*.`,
+            `The current welcome type is: *${bot2.state.settings.welcome_type.toUpperCase()}*. To change, use *welcometype PC or *welcometype PM.`,
             xatID,
             from
           );
@@ -2195,7 +2196,7 @@ var init_WelcomeTypeCommand = __esm({
         const normalizedMessage = message.trim().toLowerCase();
         if (!["pc", "pm"].includes(normalizedMessage)) {
           return await bot2.reply(
-            "Invalid command! Use *!welcome PC* or *!welcome PM*.",
+            "Invalid command! Use *welcometype PC or *welcometype PM.",
             xatID,
             from
           );
@@ -2262,11 +2263,42 @@ var init_all2 = __esm({
   }
 });
 
+// src/core/CustomCommands.js
+import { readFileSync } from "fs";
+function carregarComandos(logger) {
+  try {
+    const bruto = JSON.parse(readFileSync("./comandos.json", "utf-8"));
+    const out = /* @__PURE__ */ new Map();
+    for (const [nome, v] of Object.entries(bruto)) {
+      const cfg = typeof v === "string" ? { resposta: v } : v || {};
+      if (!cfg.resposta) continue;
+      out.set(nome.toLowerCase().replace(/^[!\/]/, ""), cfg);
+    }
+    logger.info(`Comandos do comandos.json: ${[...out.keys()].join(", ") || "nenhum"}.`);
+    return out;
+  } catch (e) {
+    if (e.code !== "ENOENT") logger.error(`comandos.json com erro (${e.message}). Confira v\xEDrgulas e aspas.`);
+    return /* @__PURE__ */ new Map();
+  }
+}
+async function executarComando(bot2, cfg, xatID, from) {
+  if (cfg.so_dono && !bot2.hasPermission(xatID, from)) return;
+  const user = bot2.state.getUser(Number(xatID));
+  const texto = String(cfg.resposta).replace(/\{nome\}/g, user?.getNick?.() || String(xatID)).replace(/\{id\}/g, String(xatID));
+  const onde = ["pm", "pc"].includes(cfg.onde) ? cfg.onde : from === "main" ? "main" : from;
+  await bot2.reply(texto, xatID, onde);
+}
+var init_CustomCommands = __esm({
+  "src/core/CustomCommands.js"() {
+  }
+});
+
 // src/core/CommandHandler.js
 var CommandHandler;
 var init_CommandHandler = __esm({
   "src/core/CommandHandler.js"() {
     init_all2();
+    init_CustomCommands();
     CommandHandler = class {
       /**
        * Creates a CommandHandler instance.
@@ -2288,6 +2320,8 @@ var init_CommandHandler = __esm({
           }
         }
         this.bot.commands = this.commands;
+        this.custom = carregarComandos(this.bot.logger);
+        this.bot.customCommands = this.custom;
       }
       /**
        * Handles a command message.
@@ -2301,6 +2335,8 @@ var init_CommandHandler = __esm({
         const commandName = cmd.slice(1).toLowerCase();
         if (this.commands.has(commandName)) {
           await this.commands.get(commandName).execute(this.bot, xatID, args.join(" "), from);
+        } else if (this.custom?.has(commandName)) {
+          await executarComando(this.bot, this.custom.get(commandName), xatID, from);
         }
       }
     };
@@ -2376,7 +2412,7 @@ var init_Settings = __esm({
       },
       char: {
         type: DataTypes.STRING,
-        defaultValue: "!"
+        defaultValue: "*"
       },
       welcome_msg: {
         type: DataTypes.STRING,
@@ -2681,7 +2717,8 @@ var init_Bot = __esm({
           BOT_STATUS: "status",
           BOT_AVATAR: "avatar",
           BOT_HOME: "home",
-          BOT_PCBACK: "pcback"
+          BOT_PCBACK: "pcback",
+          BOT_PREFIXO: "char"
         };
         const update = {};
         for (const [env, field] of Object.entries(map)) {
@@ -3052,7 +3089,7 @@ var init_Bot = __esm({
         const hasPermission = this.state.envData.owners?.includes(Number(uid));
         if (!hasPermission) {
           this.reply(
-            "You can not use this command.",
+            "S\xF3 os donos do bot podem usar esse comando.",
             uid,
             from === "main" ? "pm" : from
           );
@@ -3069,12 +3106,12 @@ var RankingWatcher_exports = {};
 __export(RankingWatcher_exports, {
   RankingWatcher: () => RankingWatcher
 });
-import { readFileSync } from "fs";
+import { readFileSync as readFileSync2 } from "fs";
 import { createClient } from "@supabase/supabase-js";
 import WebSocket2 from "ws";
 function carregarMensagens(logger) {
   try {
-    const arq = JSON.parse(readFileSync("./mensagens.json", "utf-8"));
+    const arq = JSON.parse(readFileSync2("./mensagens.json", "utf-8"));
     return { ...MENSAGENS_PADRAO, ...arq };
   } catch (e) {
     if (e.code !== "ENOENT") logger.error(`mensagens.json com erro (${e.message}). Usando as mensagens padr\xE3o.`);
