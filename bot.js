@@ -2018,20 +2018,23 @@ var init_jogos = __esm({
         ordem: (a, b) => num(a.melhor_ms) - num(b.melhor_ms),
         topo: (r) => `${r.nome} ${fmtTempo(r.melhor_ms)}`
       },
-      anm: {
-        nome: "Animales",
-        tabela: "anm_ranking",
-        apelidos: ["animales", "anm", "bichos"],
-        chave: (r) => `${r.nome_key}|${r.modo}`,
-        // A posição é contada só entre quem jogou o mesmo modo.
-        grupo: (r) => String(r.modo),
+      uno: {
+        nome: "UNO",
+        tabela: "uno_ranking",
+        apelidos: ["uno"],
+        chave: (r) => r.nome_key,
         detectar(antes, depois) {
-          if (!melhorouTempo(antes, depois)) return [];
-          return [{ msg: "anm_recorde", vars: { tempo: fmtTempo(depois.melhor_ms), modo: depois.modo } }];
+          if (!sobe(antes, depois, "vitorias")) return [];
+          const delta = num(depois.pontos) - num(antes?.pontos);
+          return [{
+            msg: delta > 0 ? "uno_vitoria_pontos" : "uno_vitoria",
+            vars: { vitorias: fmtVit(depois.vitorias), delta: fmtNum(delta), total: fmtNum(depois.pontos) }
+          }];
         },
-        participa: (r) => r.melhor_ms != null,
-        ordem: (a, b) => num(a.melhor_ms) - num(b.melhor_ms),
-        topo: (r) => `${r.nome} ${fmtTempo(r.melhor_ms)}`
+        participa: (r) => num(r.partidas) > 0,
+        // Mesma ordem do site: vitórias, depois pontos.
+        ordem: (a, b) => num(b.vitorias) - num(a.vitorias) || num(b.pontos) - num(a.pontos),
+        topo: (r) => `${r.nome} ${fmtNum(r.vitorias)}v`
       },
       sin: {
         nome: "Sinuca",
@@ -2106,7 +2109,7 @@ var init_TopCommand = __esm({
       // Command name
       /**
        * !top [jogo] [modo]  — mostra o top 5 de um jogo do RAV.GAMES.
-       * Ex.: !top flappy · !top 21 · !top animales 2 · !top sinuca cpu
+       * Ex.: !top flappy · !top 21 · *top uno · !top sinuca cpu
        */
       async execute(bot2, xatID, message, from) {
         const rk = bot2.ranking;
@@ -3127,7 +3130,8 @@ var init_RankingWatcher = __esm({
       flappy_recorde: "{nome} fez {pontos} pontos no Flappy DJ! Novo recorde pessoal ({pos}\xBA no ranking)",
       r21_vitoria: "{nome} fez 21 e venceu! Agora tem {vitorias} no 21 ({pos}\xBA no ranking)",
       mem_recorde: "{nome} terminou a Mem\xF3ria em {tempo}, novo recorde pessoal ({pos}\xBA no ranking)",
-      anm_recorde: "{nome} fez {tempo} no Animales modo {modo}, novo recorde pessoal ({pos}\xBA no modo {modo})",
+      uno_vitoria_pontos: "{nome} venceu no UNO e fez {delta} pontos! Agora tem {vitorias} ({pos}\xBA no ranking)",
+      uno_vitoria: "{nome} venceu no UNO! Agora tem {vitorias} ({pos}\xBA no ranking)",
       sin_online: "{nome} venceu uma partida de Sinuca online! {vitorias} online ({pos}\xBA)",
       sin_cpu: "{nome} venceu a CPU na Sinuca! {vitorias} contra a CPU ({pos}\xBA)",
       bmb_pontos: "{nome} fez {delta} pontos no Bomber! Total: {total} ({pos}\xBA no ranking)",
