@@ -749,17 +749,23 @@ var TEXTOS, SEP, RE_CARTELA, Bingo;
 var init_Bingo = __esm({
   "src/games/Bingo.js"() {
     TEXTOS = {
-      contagem: "Bingo come\xE7ando em 5 segundos! Preparem as cartelas.",
-      raia: "---------------------------------",
-      conferindo: "Conferindo poss\xEDvel ganhador! tenha paci\xEAncia (D#)",
-      finalizado: "Bingo Finalizado! Tente outra vez (smirk#)",
-      acabou: "Sa\xEDram todos os 90 n\xFAmeros! Use *starts para finalizar.",
-      ganhou: "{nome} Parab\xE9ns, voc\xEA ganhou! (clap#)",
-      naoGanhou: "{nome}, ainda n\xE3o! Faltam: {faltam}. O bingo continua...",
-      semCartela: "{nome}, n\xE3o achei os 4 n\xFAmeros no seu nick (ex.: 05 12 51 69). Aguarde a confer\xEAncia do admin.",
       jogadores: "Jogadores dessa rodada ({total}): {nomes}",
       semJogadores: "Ningu\xE9m na sala tem cartela no nick. Coloquem os 4 n\xFAmeros no nick (ex.: 05 12 51 69) e usem *startb de novo.",
-      foraDaRodada: "{nome}, voc\xEA n\xE3o est\xE1 nesta rodada: s\xF3 vale quem estava na sala com a cartela no nick quando o bingo come\xE7ou."
+      contagem: "Bingo come\xE7ando em {s} segundos! Preparem as cartelas.",
+      continuando: "Bingo continuando em {s} segundos!",
+      raia: "---------------------------------",
+      conferindo: "Conferindo poss\xEDvel ganhador! tenha paci\xEAncia (D#)",
+      ganhou: "{nome} Parab\xE9ns, voc\xEA ganhou! (clap#)",
+      naoGanhou: "{nome}, ainda n\xE3o! Faltam: {faltam}.",
+      rodadaCompleta: "Temos os {max} ganhadores da rodada! Use *stopb para encerrar.",
+      acabou: "Sa\xEDram todos os 90 n\xFAmeros! Use *stopb para encerrar.",
+      resumo: "Ganhadores da rodada: {lista}",
+      semGanhadores: "Nenhum ganhador nesta rodada.",
+      finalizado: "Bingo Finalizado! Tente outra vez (smirk#)",
+      // Avisos em PM (não atrapalham o chat):
+      foraDaRodada: "{nome}, voc\xEA n\xE3o est\xE1 nesta rodada: s\xF3 vale quem estava na sala com a cartela no nick quando o bingo come\xE7ou.",
+      jaGanhou: "{nome}, voc\xEA j\xE1 ganhou nesta rodada!",
+      outroConferindo: "{nome}, j\xE1 estamos conferindo outro jogador. Se voc\xEA completou, escreva rav de novo quando o bingo voltar."
     };
     SEP = "[\\s\\-*_.,/|:;+]+";
     RE_CARTELA = new RegExp(`(?<![\\dA-Za-z\xC0-\xFF])(\\d{1,2})${SEP}(\\d{1,2})${SEP}(\\d{1,2})${SEP}(\\d{1,2})(?!\\d)`, "g");
@@ -769,23 +775,32 @@ var init_Bingo = __esm({
         this.estado = "parado";
         this.sorteados = [];
         this.timer = null;
-        this.pendentes = [];
         this.jogadores = /* @__PURE__ */ new Map();
-        this.conferindo = false;
-        this.esperaConferir = Math.max(0, Number(process.env.BINGO_CONFERIR_MS ?? 2500));
-        this.esperaRetomar = Math.max(0, Number(process.env.BINGO_RETOMAR_MS ?? 3e3));
+        this.ganhadores = [];
+        this.conferindoId = null;
+        this.maxGanhadores = Math.max(1, Number(process.env.BINGO_GANHADORES) || 5);
         this.intervalo = Math.max(1e3, Number(process.env.BINGO_INTERVALO_MS) || 5e3);
         this.contagem = Math.max(0, Number(process.env.BINGO_CONTAGEM_MS ?? 5e3));
+        this.esperaConferir = Math.max(0, Number(process.env.BINGO_CONFERIR_MS ?? 1e4));
       }
       /** Enquanto o bingo está ativo, os anúncios de ranking esperam. */
       get ativo() {
         return this.estado !== "parado";
+      }
+      get c() {
+        return this.bot.state.settings?.char || "*";
       }
       async falar(texto) {
         try {
           await this.bot.sendMessage(texto);
         } catch (e) {
           this.bot.logger.error(`Bingo: falha ao enviar (${e.message})`);
+        }
+      }
+      async pm(xatID, texto) {
+        try {
+          await this.bot.reply(texto, xatID, "pm");
+        } catch {
         }
       }
       parar() {
@@ -795,6 +810,12 @@ var init_Bingo = __esm({
       agendar(ms = this.intervalo) {
         this.parar();
         this.timer = setTimeout(() => this.sortear(), ms);
+      }
+      nomeDe(xatID) {
+        const j = this.jogadores.get(Number(xatID));
+        if (j) return j.nome;
+        const user = this.bot.state.getUser?.(Number(xatID));
+        return user?.getRegname?.() || _Bingo.nomeSemCartela(user?.getNick?.() || "") || String(xatID);
       }
       /** Quem está na sala agora com 4 números válidos no nick. */
       registrarJogadores() {
@@ -810,34 +831,22 @@ var init_Bingo = __esm({
         }
         return out;
       }
-      /** Lista dos jogadores em mensagens curtas (o xat corta mensagem grande). */
-      async anunciarJogadores() {
-        const nomes = [...this.jogadores.values()].map((j) => j.nome);
-        const cab = TEXTOS.jogadores.replace("{total}", nomes.length).replace("{nomes}", "");
-        const partes = [];
-        let atual = cab;
-        for (const n of nomes) {
-          const pedaco = (atual === cab ? "" : ", ") + n;
-          if ((atual + pedaco).length > 180 && atual !== cab) {
-            partes.push(atual + ",");
-            atual = n;
+      /** Manda uma lista em mensagens curtas (o xat corta mensagem grande). */
+      async falarLista(cabecalho, itens) {
+        let atual = cabecalho;
+        for (const item of itens) {
+          const pedaco = (atual === cabecalho ? "" : ", ") + item;
+          if ((atual + pedaco).length > 180 && atual !== cabecalho) {
+            await this.falar(atual + ",");
+            atual = item;
           } else atual += pedaco;
         }
-        partes.push(atual);
-        for (const p of partes) await this.falar(p);
+        await this.falar(atual);
       }
-      async iniciar() {
-        if (this.ativo) return false;
-        this.jogadores = this.registrarJogadores();
-        if (!this.jogadores.size) {
-          await this.falar(TEXTOS.semJogadores.replace("*", this.bot.state.settings.char));
-          return "sem_jogadores";
-        }
-        this.sorteados = [];
+      /** Contagem → raia → começa a sortear. Usado no início e ao continuar. */
+      async contarERodar(texto) {
         this.estado = "contagem";
-        this.bot.logger.info(`Bingo iniciado com ${this.jogadores.size} jogadores: ${[...this.jogadores.values()].map((j) => `${j.nome} [${j.cartela.join(" ")}]`).join(", ")}`);
-        await this.anunciarJogadores();
-        await this.falar(TEXTOS.contagem.replace("5 segundos", `${Math.round(this.contagem / 1e3)} segundos`));
+        await this.falar(texto.replace("{s}", Math.round(this.contagem / 1e3)));
         this.parar();
         this.timer = setTimeout(async () => {
           if (this.estado !== "contagem") return;
@@ -845,6 +854,20 @@ var init_Bingo = __esm({
           this.estado = "rodando";
           this.agendar();
         }, this.contagem);
+      }
+      async iniciar() {
+        if (this.ativo) return false;
+        this.jogadores = this.registrarJogadores();
+        if (!this.jogadores.size) {
+          await this.falar(TEXTOS.semJogadores.replace("*", this.c));
+          return "sem_jogadores";
+        }
+        this.sorteados = [];
+        this.ganhadores = [];
+        this.conferindoId = null;
+        this.bot.logger.info(`Bingo iniciado com ${this.jogadores.size} jogadores: ${[...this.jogadores.values()].map((j) => `${j.nome} [${j.cartela.join(" ")}]`).join(", ")}`);
+        await this.falarLista(TEXTOS.jogadores.replace("{total}", this.jogadores.size).replace("{nomes}", ""), [...this.jogadores.values()].map((j) => j.nome));
+        await this.contarERodar(TEXTOS.contagem);
         return true;
       }
       async sortear() {
@@ -854,7 +877,7 @@ var init_Bingo = __esm({
         for (let n2 = 1; n2 <= 90; n2++) if (!this.sorteados.includes(n2)) resto.push(n2);
         if (!resto.length) {
           this.estado = "pausado";
-          await this.falar(TEXTOS.acabou.replace("*", this.bot.state.settings.char));
+          await this.falar(TEXTOS.acabou.replace("*", this.c));
           return;
         }
         const n = resto[randomInt(resto.length)];
@@ -862,66 +885,83 @@ var init_Bingo = __esm({
         await this.falar(String(n));
         this.agendar();
       }
-      /** Pode aceitar um "rav" agora? (rodando, ou na janela da conferência) */
-      aceitaBingo(xatID) {
-        if (this.estado === "rodando") return true;
-        return this.conferindo && !this.pendentes.includes(Number(xatID));
-      }
-      /** Alguém escreveu "rav": pausa, espera um instante (pode ter mais gente) e confere. */
+      /**
+       * Alguém escreveu "rav". Só o primeiro é conferido: pausa, avisa,
+       * e depois de 10s dá o resultado. Os outros recebem um aviso em PM.
+       */
       async bingou(xatID) {
-        if (!this.aceitaBingo(xatID)) return false;
-        if (!this.jogadores.has(Number(xatID))) {
-          const user = this.bot.state.getUser?.(Number(xatID));
-          const nome = user?.getRegname?.() || _Bingo.nomeSemCartela(user?.getNick?.() || "") || String(xatID);
-          try {
-            await this.bot.reply(TEXTOS.foraDaRodada.replace("{nome}", nome), xatID, "pm");
-          } catch {
-          }
+        const id = Number(xatID);
+        if (this.estado === "pausado" && this.conferindoId !== null && this.conferindoId !== id && this.jogadores.has(id)) {
+          await this.pm(id, TEXTOS.outroConferindo.replace("{nome}", this.nomeDe(id)));
           return false;
         }
-        this.pendentes.push(Number(xatID));
-        if (this.estado === "rodando") {
-          this.parar();
-          this.estado = "pausado";
-          this.conferindo = true;
-          this.bot.logger.info(`Bingo: poss\xEDvel ganhador (ID ${xatID}) depois de ${this.sorteados.length} n\xFAmeros.`);
-          await this.falar(TEXTOS.conferindo);
-          this.timer = setTimeout(() => this.conferirPendentes(), this.esperaConferir);
+        if (this.estado !== "rodando") return false;
+        if (!this.jogadores.has(id)) {
+          await this.pm(id, TEXTOS.foraDaRodada.replace("{nome}", this.nomeDe(id)));
+          return false;
         }
+        if (this.ganhadores.some((g) => g.id === id)) {
+          await this.pm(id, TEXTOS.jaGanhou.replace("{nome}", this.nomeDe(id)));
+          return false;
+        }
+        this.parar();
+        this.estado = "pausado";
+        this.conferindoId = id;
+        this.bot.logger.info(`Bingo: ${this.nomeDe(id)} (ID ${id}) pediu bingo depois de ${this.sorteados.length} n\xFAmeros.`);
+        await this.falar(TEXTOS.conferindo);
+        this.timer = setTimeout(() => this.darResultado(id), this.esperaConferir);
         return true;
-      }
-      /** Lê os 4 números do nick de cada um que disse "rav" e anuncia o resultado. */
-      async conferirPendentes() {
-        const ids = this.pendentes;
-        this.pendentes = [];
-        this.conferindo = false;
-        if (this.estado !== "pausado") return;
-        let algumGanhou = false, precisaAdmin = false;
-        for (const id of ids) {
-          const r = this.conferirUsuario(id);
-          this.bot.logger.info(`Bingo: ${r.nome} (ID ${id}) cartela=${r.cartela?.join(" ") || "?"} \u2192 ${r.resultado}`);
-          if (r.resultado === "ganhou") {
-            algumGanhou = true;
-            await this.falar(TEXTOS.ganhou.replace("{nome}", r.nome));
-          } else if (r.resultado === "faltam") {
-            await this.falar(TEXTOS.naoGanhou.replace("{nome}", r.nome).replace("{faltam}", r.faltam.join(" ")));
-          } else {
-            precisaAdmin = true;
-            await this.falar(TEXTOS.semCartela.replace("{nome}", r.nome));
-          }
-        }
-        if (!algumGanhou && !precisaAdmin && this.estado === "pausado" && this.sorteados.length < 90) {
-          this.estado = "rodando";
-          this.agendar(this.esperaRetomar);
-        }
       }
       /** Confere pela cartela registrada no início (mudar o nick no meio não adianta). */
       conferirUsuario(xatID) {
         const j = this.jogadores.get(Number(xatID));
-        if (!j) return { nome: String(xatID), cartela: null, resultado: "sem cartela" };
-        const { nome, cartela } = j;
-        const faltam = cartela.filter((n) => !this.sorteados.includes(n));
-        return { nome, cartela, faltam, resultado: faltam.length ? "faltam" : "ganhou" };
+        if (!j) return { nome: String(xatID), cartela: null, resultado: "fora" };
+        const faltam = j.cartela.filter((n) => !this.sorteados.includes(n));
+        return { nome: j.nome, cartela: j.cartela, faltam, resultado: faltam.length ? "faltam" : "ganhou" };
+      }
+      async darResultado(id) {
+        if (this.estado !== "pausado" || this.conferindoId !== id) return;
+        this.conferindoId = null;
+        const r = this.conferirUsuario(id);
+        this.bot.logger.info(`Bingo: ${r.nome} cartela=${r.cartela?.join(" ")} \u2192 ${r.resultado}`);
+        if (r.resultado === "ganhou") {
+          this.ganhadores.push({ id, nome: r.nome, bolas: this.sorteados.length });
+          await this.falar(TEXTOS.ganhou.replace("{nome}", r.nome));
+          if (this.ganhadores.length >= this.maxGanhadores) {
+            await this.falar(TEXTOS.rodadaCompleta.replace("{max}", this.maxGanhadores).replace("*", this.c));
+          }
+          return;
+        }
+        await this.falar(TEXTOS.naoGanhou.replace("{nome}", r.nome).replace("{faltam}", r.faltam.join(" ")));
+        if (this.sorteados.length < 90) await this.contarERodar(TEXTOS.continuando);
+      }
+      /** *startg: contagem de 5s, raia e continua. */
+      async continuar() {
+        if (this.estado !== "pausado") return false;
+        if (this.conferindoId !== null) return "conferindo";
+        if (this.ganhadores.length >= this.maxGanhadores) return "completa";
+        if (this.sorteados.length >= 90) return "acabou";
+        await this.contarERodar(TEXTOS.continuando);
+        return true;
+      }
+      /** *stopb: resumo dos ganhadores e fim. */
+      async finalizar() {
+        if (!this.ativo) return false;
+        this.parar();
+        this.estado = "parado";
+        this.conferindoId = null;
+        this.bot.logger.info(`Bingo finalizado depois de ${this.sorteados.length} n\xFAmeros. Ganhadores: ${this.ganhadores.map((g) => g.nome).join(", ") || "nenhum"}.`);
+        if (this.ganhadores.length) {
+          await this.falarLista(TEXTOS.resumo.replace("{lista}", ""), this.ganhadores.map((g, i) => `${i + 1}\xBA ${g.nome}`));
+        } else {
+          await this.falar(TEXTOS.semGanhadores);
+        }
+        await this.falar(TEXTOS.finalizado);
+        return true;
+      }
+      /** "rav", "RAV", "Rav!" contam; "bem-vindo ao rav" não. */
+      static ehBingo(texto) {
+        return String(texto).toLowerCase().replace(/[^a-z]/g, "") === "rav";
       }
       /** Acha os 4 números no nick: "05 12 51 69", "05-12-51-69", "05*12*51*69"... */
       static cartela(nick) {
@@ -937,29 +977,6 @@ var init_Bingo = __esm({
       }
       static nomeSemCartela(nick) {
         return String(nick || "").split("##")[0].replace(/\([a-z][^)]*\)/gi, " ").replace(RE_CARTELA, " ").replace(/\s+/g, " ").trim().replace(/[-*_.,/|:;+]+$/, "").trim();
-      }
-      async continuar() {
-        if (this.estado !== "pausado") return false;
-        this.conferindo = false;
-        this.pendentes = [];
-        if (this.sorteados.length >= 90) return false;
-        this.estado = "rodando";
-        this.agendar();
-        return true;
-      }
-      async finalizar() {
-        if (!this.ativo) return false;
-        this.parar();
-        this.estado = "parado";
-        this.conferindo = false;
-        this.pendentes = [];
-        this.bot.logger.info(`Bingo finalizado depois de ${this.sorteados.length} n\xFAmeros.`);
-        await this.falar(TEXTOS.finalizado);
-        return true;
-      }
-      /** "rav", "RAV", "Rav!" contam; "bem-vindo ao rav" não. */
-      static ehBingo(texto) {
-        return String(texto).toLowerCase().replace(/[^a-z]/g, "") === "rav";
       }
     };
   }
@@ -984,10 +1001,11 @@ var init_MessageHandler = __esm({
         const userID = parseUser(packet.u);
         const message = packet.t.trim();
         if (!message) return;
-        if (bot2.bingo?.aceitaBingo(userID) && Number(userID) !== Number(bot2.state.loginInfo?.i) && Bingo.ehBingo(message)) {
+        if (bot2.bingo?.ativo && Number(userID) !== Number(bot2.state.loginInfo?.i) && Bingo.ehBingo(message)) {
           await bot2.bingo.bingou(userID);
           return;
         }
+        if (bot2.qq?.ativo && Bingo.ehBingo(message) && await bot2.qq.rav(userID)) return;
         if (message[0] === bot2.state.settings.char) {
           return await bot2.commandHandler.handle(
             message,
@@ -1537,6 +1555,26 @@ var init_PacketHandler = __esm({
   }
 });
 
+// src/commands/QqCommand.js
+var QqCommand_default;
+var init_QqCommand = __esm({
+  "src/commands/QqCommand.js"() {
+    QqCommand_default = {
+      name: "qq",
+      // *qq — sorteia alguém da sala e manda uma frase (todos podem usar)
+      async execute(bot2, xatID, message, from) {
+        if (bot2.bingo?.ativo) {
+          return bot2.reply("Espere o bingo acabar para usar o qq.", xatID, "pm");
+        }
+        const r = await bot2.qq.jogar();
+        if (r.erro === "rodando") return bot2.reply("J\xE1 tem um qq rolando, espere terminar.", xatID, "pm");
+        if (r.erro === "espera") return bot2.reply(`Calma! Espere ${r.falta}s para usar o qq de novo.`, xatID, "pm");
+        if (r.erro === "vazio") return bot2.reply("N\xE3o tem ningu\xE9m na sala para sortear.", xatID, from);
+      }
+    };
+  }
+});
+
 // src/commands/JogadoresCommand.js
 var JogadoresCommand_default;
 var init_JogadoresCommand = __esm({
@@ -1571,9 +1609,10 @@ var init_StartbCommand = __esm({
       // *startb — começa o bingo (só donos)
       async execute(bot2, xatID, message, from) {
         if (!bot2.hasPermission(xatID, from)) return;
+        if (bot2.qq?.ativo) return bot2.reply("Espere o qq terminar.", xatID, from === "main" ? "pm" : from);
         const r = await bot2.bingo.iniciar();
         if (r === false) {
-          await bot2.reply(`J\xE1 tem um bingo rolando. Use ${bot2.state.settings.char}starts para finalizar.`, xatID, from === "main" ? "pm" : from);
+          await bot2.reply(`J\xE1 tem um bingo rolando. Use ${bot2.state.settings.char}stopb para encerrar.`, xatID, from === "main" ? "pm" : from);
         }
       }
     };
@@ -1586,26 +1625,30 @@ var init_StartgCommand = __esm({
   "src/commands/StartgCommand.js"() {
     StartgCommand_default = {
       name: "startg",
-      // *startg — continua o bingo pausado (só donos)
+      // *startg — contagem de 5s, raia e continua o bingo (só donos)
       async execute(bot2, xatID, message, from) {
         if (!bot2.hasPermission(xatID, from)) return;
-        if (!await bot2.bingo.continuar()) {
-          const c = bot2.state.settings.char;
-          const motivo = bot2.bingo.estado === "parado" ? `Nenhum bingo rolando. Use ${c}startb para come\xE7ar.` : bot2.bingo.sorteados.length >= 90 ? `J\xE1 sa\xEDram os 90 n\xFAmeros. Use ${c}starts para finalizar.` : "O bingo n\xE3o est\xE1 pausado.";
-          await bot2.reply(motivo, xatID, from === "main" ? "pm" : from);
-        }
+        const r = await bot2.bingo.continuar();
+        if (r === true) return;
+        const c = bot2.state.settings.char;
+        const motivo = {
+          conferindo: "Espere: ainda estou conferindo o jogador.",
+          completa: `A rodada j\xE1 tem os ${bot2.bingo.maxGanhadores} ganhadores. Use ${c}stopb para encerrar.`,
+          acabou: `J\xE1 sa\xEDram os 90 n\xFAmeros. Use ${c}stopb para encerrar.`
+        }[r] || (bot2.bingo.estado === "parado" ? `Nenhum bingo rolando. Use ${c}startb para come\xE7ar.` : "O bingo n\xE3o est\xE1 pausado.");
+        await bot2.reply(motivo, xatID, from === "main" ? "pm" : from);
       }
     };
   }
 });
 
-// src/commands/StartsCommand.js
-var StartsCommand_default;
-var init_StartsCommand = __esm({
-  "src/commands/StartsCommand.js"() {
-    StartsCommand_default = {
-      name: "starts",
-      // *starts — finaliza o bingo (só donos)
+// src/commands/StopbCommand.js
+var StopbCommand_default;
+var init_StopbCommand = __esm({
+  "src/commands/StopbCommand.js"() {
+    StopbCommand_default = {
+      name: "stopb",
+      // *stopb — resumo dos ganhadores e fim do bingo (só donos)
       async execute(bot2, xatID, message, from) {
         if (!bot2.hasPermission(xatID, from)) return;
         if (!await bot2.bingo.finalizar()) {
@@ -2557,10 +2600,11 @@ var init_WelcomeTypeCommand = __esm({
 var all_default2;
 var init_all2 = __esm({
   "src/commands/_all.js"() {
+    init_QqCommand();
     init_JogadoresCommand();
     init_StartbCommand();
     init_StartgCommand();
-    init_StartsCommand();
+    init_StopbCommand();
     init_ConferirCommand();
     init_AnunciosCommand();
     init_AvatarCommand();
@@ -2586,9 +2630,10 @@ var init_all2 = __esm({
     all_default2 = [
       StartbCommand_default,
       StartgCommand_default,
-      StartsCommand_default,
+      StopbCommand_default,
       ConferirCommand_default,
       JogadoresCommand_default,
+      QqCommand_default,
       AnunciosCommand_default,
       AvatarCommand_default,
       CharCommand_default,
@@ -3645,7 +3690,7 @@ var init_RankingWatcher = __esm({
       async esvaziarFila() {
         if (this.enviando || !this.fila.length) return;
         if (!this.bot.state.inChat) return;
-        if (this.bot.bingo?.ativo) return;
+        if (this.bot.bingo?.ativo || this.bot.qq?.ativo) return;
         this.enviando = true;
         try {
           const texto = this.fila.shift();
@@ -3661,6 +3706,121 @@ var init_RankingWatcher = __esm({
   }
 });
 
+// src/games/Qq.js
+var Qq_exports = {};
+__export(Qq_exports, {
+  Qq: () => Qq,
+  TEXTOS_QQ: () => TEXTOS_QQ
+});
+import { readFileSync as readFileSync3 } from "fs";
+import { randomInt as randomInt2 } from "crypto";
+var TEXTOS_QQ, IGNORAR_PADRAO, Qq;
+var init_Qq = __esm({
+  "src/games/Qq.js"() {
+    init_Bingo();
+    TEXTOS_QQ = {
+      salvou: "Parab\xE9ns voc\xEA n\xE3o \xE9 um cabidu (un#)",
+      cabidu: "Cabidu detectado!(bot1#)"
+    };
+    IGNORAR_PADRAO = "arcbot,evoxbot,fexbot";
+    Qq = class _Qq {
+      constructor(bot2) {
+        this.bot = bot2;
+        this.espera = Math.max(0, Number(process.env.QQ_ESPERA_MS ?? 1e4));
+        this.ultimo = 0;
+        this.ultimoAlvo = null;
+        this.baralho = [];
+        this.frases = this.carregar();
+        this.ignorar = new Set((process.env.QQ_IGNORAR || IGNORAR_PADRAO).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
+        this.passo = Math.max(100, Number(process.env.QQ_PASSO_MS ?? 1e3));
+        this.alvo = null;
+        this.timer = null;
+      }
+      carregar() {
+        try {
+          const v = JSON.parse(readFileSync3("./frases_qq.json", "utf-8"));
+          const ok = (Array.isArray(v) ? v : []).map(String).filter((f) => f.includes("[NOME]"));
+          if (ok.length) return ok;
+        } catch (e) {
+          if (e.code !== "ENOENT") this.bot.logger.error(`frases_qq.json com erro (${e.message}).`);
+        }
+        return ["[NOME], o escolhido da vez!"];
+      }
+      proximaFrase() {
+        if (!this.baralho.length) {
+          this.baralho = [...this.frases];
+          for (let i = this.baralho.length - 1; i > 0; i--) {
+            const j = randomInt2(i + 1);
+            [this.baralho[i], this.baralho[j]] = [this.baralho[j], this.baralho[i]];
+          }
+        }
+        return this.baralho.pop();
+      }
+      /** Nome para mostrar: registro, ou o nick sem status, efeitos e números do bingo. */
+      static nome(user, id) {
+        return user?.getRegname?.() || Bingo.nomeSemCartela(user?.getNick?.() || "") || String(id);
+      }
+      /** Rodada em andamento (contagem rolando). */
+      get ativo() {
+        return this.alvo !== null;
+      }
+      ehIgnorado(user, id) {
+        const reg = String(user?.getRegname?.() || "").toLowerCase();
+        const nick = Bingo.nomeSemCartela(user?.getNick?.() || "").toLowerCase();
+        return Number(id) === Number(this.bot.state.loginInfo?.i) || this.ignorar.has(reg) || this.ignorar.has(nick);
+      }
+      async falar(t) {
+        try {
+          await this.bot.sendMessage(t);
+        } catch (e) {
+          this.bot.logger.error(`qq: falha ao enviar (${e.message})`);
+        }
+      }
+      /** Contagem 3, 2, 1 (uma por mensagem); no fim, se não escreveu "rav", é cabidu. */
+      contar(n) {
+        this.timer = setTimeout(async () => {
+          if (!this.ativo) return;
+          if (n > 0) {
+            await this.falar(String(n));
+            return this.contar(n - 1);
+          }
+          this.alvo = null;
+          await this.falar(TEXTOS_QQ.cabidu);
+        }, this.passo);
+      }
+      /** O sorteado escreveu "rav" a tempo. */
+      async rav(xatID) {
+        if (!this.ativo || Number(xatID) !== this.alvo) return false;
+        clearTimeout(this.timer);
+        this.alvo = null;
+        await this.falar(TEXTOS_QQ.salvou);
+        return true;
+      }
+      /** Sorteia e anuncia. Retorna o texto, ou um motivo se não deu. */
+      async jogar() {
+        if (this.ativo) return { erro: "rodando" };
+        const agora = Date.now();
+        if (agora - this.ultimo < this.espera) return { erro: "espera", falta: Math.ceil((this.espera - (agora - this.ultimo)) / 1e3) };
+        let candidatos = [...this.bot.state.users || []].filter(([id2, u]) => !this.ehIgnorado(u, id2));
+        if (!candidatos.length) return { erro: "vazio" };
+        if (candidatos.length > 1) candidatos = candidatos.filter(([id2]) => Number(id2) !== this.ultimoAlvo);
+        const [id, user] = candidatos[randomInt2(candidatos.length)];
+        const texto = this.proximaFrase().replaceAll("[NOME]", _Qq.nome(user, id));
+        this.ultimo = agora;
+        this.ultimoAlvo = Number(id);
+        this.alvo = Number(id);
+        await this.falar(texto);
+        this.timer = setTimeout(async () => {
+          if (!this.ativo) return;
+          await this.falar("3");
+          this.contar(2);
+        }, Math.min(this.passo, 500));
+        return { texto };
+      }
+    };
+  }
+});
+
 // src/index.js
 init_config();
 import { config } from "dotenv";
@@ -3671,6 +3831,7 @@ var { sequelize: sequelize2 } = await Promise.resolve().then(() => (init_Databas
 var { Bot: Bot2 } = await Promise.resolve().then(() => (init_Bot(), Bot_exports));
 var { RankingWatcher: RankingWatcher2 } = await Promise.resolve().then(() => (init_RankingWatcher(), RankingWatcher_exports));
 var { Bingo: Bingo2 } = await Promise.resolve().then(() => (init_Bingo(), Bingo_exports));
+var { Qq: Qq2 } = await Promise.resolve().then(() => (init_Qq(), Qq_exports));
 for (const v of ["BOT_USER", "BOT_APIKEY"]) {
   if (!process.env[v]) console.error(`Falta a vari\xE1vel ${v}. Configure-a no painel da hospedagem (ou no .env).`);
 }
@@ -3679,6 +3840,7 @@ await sequelize2.authenticate();
 await sequelize2.sync();
 var bot = new Bot2();
 bot.bingo = new Bingo2(bot);
+bot.qq = new Qq2(bot);
 bot.ranking = new RankingWatcher2(bot);
 bot.ranking.iniciar().catch((e) => bot.logger.error(`Ranking: ${e.message}`));
 if (process.env.PORT) {

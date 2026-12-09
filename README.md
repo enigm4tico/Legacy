@@ -94,22 +94,35 @@ Rodar no PC (opcional): copie `.env.example` para `.env`, preencha e rode `npm i
 
 ## Bingo (1 a 90)
 
-Cada jogador coloca os 4 números da cartela no próprio nick, por exemplo `F33H 05 12 51 69`, `F33H 05-12-51-69` ou `F33H 05*12*51*69`.
+Cada jogador coloca os 4 números da cartela no próprio nick, por exemplo `F33H 05 12 51 69`, `F33H 05-12-51-69` ou `F33H 05*12*51*69`. Cada rodada tem até 5 ganhadores.
 
 | Comando | Quem | O que faz |
 |---|---|---|
-| `*startb` | donos | registra quem está na sala com cartela no nick, mostra "Jogadores dessa rodada", avisa, espera 5 segundos, manda a raia `-----` e começa a sortear |
-| `rav` | jogadores | quem bingou escreve "rav": o bingo pausa e o bot confere os 4 números sozinho |
-| `*jogadores` | donos | mostra os jogadores da rodada com as cartelas registradas |
-| `*conferir` | donos | mostra os números que já saíram, em ordem |
-| `*startg` | donos | continua o bingo de onde parou |
-| `*starts` | donos | finaliza o bingo |
+| `*startb` | donos | registra quem está na sala com cartela no nick, mostra "Jogadores dessa rodada", contagem de 5s, raia `-----` e começa a sortear |
+| `rav` | jogadores | pede bingo: o bot pausa, avisa que está conferindo e dá o resultado 10 segundos depois |
+| `*startg` | donos | contagem de 5s, raia e continua |
+| `*stopb` | donos | mostra os ganhadores da rodada e finaliza |
+| `*jogadores` | donos | jogadores da rodada com as cartelas registradas |
+| `*conferir` | donos | números que já saíram, em ordem |
 
-**Quem joga:** só quem estava na sala com os 4 números no nick na hora do `*startb`. Quem entra depois e escreve "rav" não pausa o bingo e recebe um aviso em PM. A cartela fica registrada no início, então trocar o nick no meio do jogo não muda nada.
+**Regras:**
+- **Quem joga:** só quem estava na sala com os 4 números no nick no `*startb`. A cartela fica registrada no início, então trocar o nick no meio não muda nada.
+- **Só o primeiro "rav" vale:** se dois pedirem juntos, o bot confere só o primeiro. O outro recebe um aviso em PM para escrever "rav" de novo quando o bingo voltar.
+- **Ganhou:** "F33H Parabéns, você ganhou! (clap#)". O bingo fica pausado até o `*startg`. Quem já ganhou não ganha de novo na mesma rodada.
+- **Ainda não:** o bot diz quais números faltam e volta sozinho, com contagem e raia.
+- **5º ganhador:** o bot avisa que a rodada está completa; aí só o `*stopb` encerra.
+- Quem não está na rodada e escreve "rav" não pausa o bingo (recebe aviso em PM).
+- Durante o bingo, os anúncios de ranking esperam. Tempo entre números: 5s (variável `BINGO_INTERVALO_MS`).
 
-**Depois do "rav":**
-- **Ganhou:** "F33H Parabéns, você ganhou! (clap#)", usando o nome do registro. O bingo fica pausado para o dono decidir (`*starts` encerra, `*startg` continua para o próximo prêmio).
-- **Ainda não:** o bot diz quais números faltam e volta a sortear sozinho depois de 3 segundos.
-- Se várias pessoas disserem "rav" juntas, o bot confere todas.
+## *qq (usuário aleatório)
 
-Outros detalhes: se ninguém tiver cartela no nick, o bingo não começa; os números não se repetem; durante o bingo os anúncios de ranking esperam; o tempo entre números é de 5 segundos (variável `BINGO_INTERVALO_MS`, ex.: `4000` = 4s).
+`*qq` sorteia alguém da sala e manda o nome com uma frase do arquivo `frases_qq.json`. Depois o bot conta `3`, `2`, `1`, uma linha por segundo:
+- **Se a pessoa sorteada escrever "rav" a tempo:** "Parabéns você não é um cabidu (un#)".
+- **Se não escrever:** "Cabidu detectado!(bot1#)".
+
+Detalhes:
+- Qualquer pessoa pode usar. Só o "rav" da pessoa sorteada conta.
+- Nunca sorteia o próprio bot nem os bots arcbot, EVOXBOT e FEXBot (variável `QQ_IGNORAR` para mudar a lista, separada por vírgula).
+- As frases saem embaralhadas e só repetem depois que todas saírem. A mesma pessoa não é sorteada duas vezes seguidas.
+- Espera de 10 segundos entre um `*qq` e outro (variável `QQ_ESPERA_MS`). Não funciona durante o bingo.
+- Para mudar as frases, edite o `frases_qq.json`. Cada frase precisa ter `[NOME]`.
