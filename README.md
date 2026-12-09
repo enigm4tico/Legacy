@@ -91,3 +91,25 @@ Ficam no `mensagens.json`. Campos disponíveis: `{nome}`, `{pos}`, `{pontos}`, `
 Todo o código do bot está num arquivo só, o `bot.js`, para dar para subir no GitHub sem pastas. Para mudar textos, use o `mensagens.json`; para o resto, as variáveis do Railway.
 
 Rodar no PC (opcional): copie `.env.example` para `.env`, preencha e rode `npm install` e depois `npm start`.
+
+## Bingo (1 a 90)
+
+Cada jogador coloca os 4 números da cartela no próprio nick, por exemplo `F33H 05 12 51 69`, `F33H 05-12-51-69` ou `F33H 05*12*51*69`.
+
+| Comando | Quem | O que faz |
+|---|---|---|
+| `*startb` | donos | registra quem está na sala com cartela no nick, mostra "Jogadores dessa rodada", avisa, espera 5 segundos, manda a raia `-----` e começa a sortear |
+| `rav` | jogadores | quem bingou escreve "rav": o bingo pausa e o bot confere os 4 números sozinho |
+| `*jogadores` | donos | mostra os jogadores da rodada com as cartelas registradas |
+| `*conferir` | donos | mostra os números que já saíram, em ordem |
+| `*startg` | donos | continua o bingo de onde parou |
+| `*starts` | donos | finaliza o bingo |
+
+**Quem joga:** só quem estava na sala com os 4 números no nick na hora do `*startb`. Quem entra depois e escreve "rav" não pausa o bingo e recebe um aviso em PM. A cartela fica registrada no início, então trocar o nick no meio do jogo não muda nada.
+
+**Depois do "rav":**
+- **Ganhou:** "F33H Parabéns, você ganhou! (clap#)", usando o nome do registro. O bingo fica pausado para o dono decidir (`*starts` encerra, `*startg` continua para o próximo prêmio).
+- **Ainda não:** o bot diz quais números faltam e volta a sortear sozinho depois de 3 segundos.
+- Se várias pessoas disserem "rav" juntas, o bot confere todas.
+
+Outros detalhes: se ninguém tiver cartela no nick, o bingo não começa; os números não se repetem; durante o bingo os anúncios de ranking esperam; o tempo entre números é de 5 segundos (variável `BINGO_INTERVALO_MS`, ex.: `4000` = 4s).
