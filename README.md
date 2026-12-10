@@ -126,3 +126,22 @@ Detalhes:
 - As frases saem embaralhadas e só repetem depois que todas saírem. A mesma pessoa não é sorteada duas vezes seguidas.
 - Espera de 10 segundos entre um `*qq` e outro (variável `QQ_ESPERA_MS`). Não funciona durante o bingo.
 - Para mudar as frases, edite o `frases_qq.json`. Cada frase precisa ter `[NOME]`.
+
+## Pisão
+
+Cada jogador começa com 3 vidas. A cada rodada o bot pisa em até 3 jogadores, um a cada 10 segundos, e cada pisão tira 1 vida. O último vivo ganha.
+
+| Comando | Quem | O que faz |
+|---|---|---|
+| `*PR` | donos | abre as inscrições; o bot mostra a lista de inscritos a cada 10 segundos |
+| `*PG` | todos | entra no jogo (confirmação em PM) |
+| `*PS` | donos | começa o jogo (precisa de pelo menos 2 inscritos) |
+| `*PC` | donos | depois do resumo da rodada, começa a próxima |
+| `*PF` | donos | cancela o jogo |
+
+Frases:
+- Pisão: "[NOME] Levou um pisão na cabeça. (dazed#)"
+- No 3º pisão, eliminado: "[NOME] foi pra Baixa da Égua! (banish#)"
+- Vencedor: "[NOME] Ganhou 2 pacotes de Cuscuz, e uma Cuscuzera! (maniac#cry2)" e o jogo acaba.
+
+No fim de cada rodada sai o resumo (vidas de cada um e eliminados) e o jogo pausa até o `*PC`. Em cada rodada sempre sobra pelo menos 1 jogador sem pisão, então nunca são todos eliminados de uma vez. Durante o Pisão, o bingo, o `*qq` e os anúncios de ranking esperam.

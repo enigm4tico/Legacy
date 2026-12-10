@@ -1555,6 +1555,94 @@ var init_PacketHandler = __esm({
   }
 });
 
+// src/commands/PrCommand.js
+var PrCommand_default;
+var init_PrCommand = __esm({
+  "src/commands/PrCommand.js"() {
+    PrCommand_default = {
+      name: "pr",
+      // *PR — abre as inscrições do Pisão (só donos)
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (bot2.bingo?.ativo || bot2.qq?.ativo) return bot2.reply("Espere o outro jogo terminar.", xatID, "pm");
+        if (!await bot2.pisao.abrir()) return bot2.reply("J\xE1 tem um Pis\xE3o rolando.", xatID, "pm");
+      }
+    };
+  }
+});
+
+// src/commands/PgCommand.js
+var PgCommand_default;
+var init_PgCommand = __esm({
+  "src/commands/PgCommand.js"() {
+    PgCommand_default = {
+      name: "pg",
+      // *PG — entra no Pisão (todos)
+      async execute(bot2, xatID, message, from) {
+        const r = bot2.pisao.inscrever(xatID);
+        const c = bot2.state.settings.char;
+        const msg = {
+          ok: "Voc\xEA est\xE1 no Pis\xE3o! Come\xE7a com 3 vidas.",
+          ja: "Voc\xEA j\xE1 est\xE1 inscrito no Pis\xE3o.",
+          jogando: "O Pis\xE3o j\xE1 come\xE7ou. Espere a pr\xF3xima rodada de inscri\xE7\xF5es.",
+          fechado: `As inscri\xE7\xF5es do Pis\xE3o n\xE3o est\xE3o abertas (o dono abre com ${c}PR).`
+        }[r];
+        if (msg) await bot2.reply(msg, xatID, "pm");
+      }
+    };
+  }
+});
+
+// src/commands/PsCommand.js
+var PsCommand_default;
+var init_PsCommand = __esm({
+  "src/commands/PsCommand.js"() {
+    PsCommand_default = {
+      name: "ps",
+      // *PS — começa o Pisão (só donos)
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        const r = await bot2.pisao.comecar();
+        if (r === "fechado") return bot2.reply(`Abra as inscri\xE7\xF5es primeiro com ${bot2.state.settings.char}PR.`, xatID, "pm");
+        if (r === "jogando") return bot2.reply("O Pis\xE3o j\xE1 come\xE7ou.", xatID, "pm");
+      }
+    };
+  }
+});
+
+// src/commands/PcCommand.js
+var PcCommand_default;
+var init_PcCommand = __esm({
+  "src/commands/PcCommand.js"() {
+    PcCommand_default = {
+      name: "pc",
+      // *PC — próxima rodada do Pisão, depois do resumo (só donos)
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!await bot2.pisao.continuar()) {
+          const msg = bot2.pisao.estado === "jogando" ? "A rodada ainda est\xE1 rolando." : "Nenhum Pis\xE3o pausado.";
+          await bot2.reply(msg, xatID, "pm");
+        }
+      }
+    };
+  }
+});
+
+// src/commands/PfCommand.js
+var PfCommand_default;
+var init_PfCommand = __esm({
+  "src/commands/PfCommand.js"() {
+    PfCommand_default = {
+      name: "pf",
+      // *PF — cancela o Pisão (só donos)
+      async execute(bot2, xatID, message, from) {
+        if (!bot2.hasPermission(xatID, from)) return;
+        if (!await bot2.pisao.cancelar()) await bot2.reply("Nenhum Pis\xE3o rolando.", xatID, "pm");
+      }
+    };
+  }
+});
+
 // src/commands/QqCommand.js
 var QqCommand_default;
 var init_QqCommand = __esm({
@@ -1563,8 +1651,8 @@ var init_QqCommand = __esm({
       name: "qq",
       // *qq — sorteia alguém da sala e manda uma frase (todos podem usar)
       async execute(bot2, xatID, message, from) {
-        if (bot2.bingo?.ativo) {
-          return bot2.reply("Espere o bingo acabar para usar o qq.", xatID, "pm");
+        if (bot2.bingo?.ativo || bot2.pisao?.ativo) {
+          return bot2.reply("Espere o jogo que est\xE1 rolando acabar para usar o qq.", xatID, "pm");
         }
         const r = await bot2.qq.jogar();
         if (r.erro === "rodando") return bot2.reply("J\xE1 tem um qq rolando, espere terminar.", xatID, "pm");
@@ -1609,7 +1697,7 @@ var init_StartbCommand = __esm({
       // *startb — começa o bingo (só donos)
       async execute(bot2, xatID, message, from) {
         if (!bot2.hasPermission(xatID, from)) return;
-        if (bot2.qq?.ativo) return bot2.reply("Espere o qq terminar.", xatID, from === "main" ? "pm" : from);
+        if (bot2.qq?.ativo || bot2.pisao?.ativo) return bot2.reply("Espere o outro jogo terminar.", xatID, from === "main" ? "pm" : from);
         const r = await bot2.bingo.iniciar();
         if (r === false) {
           await bot2.reply(`J\xE1 tem um bingo rolando. Use ${bot2.state.settings.char}stopb para encerrar.`, xatID, from === "main" ? "pm" : from);
@@ -2600,6 +2688,11 @@ var init_WelcomeTypeCommand = __esm({
 var all_default2;
 var init_all2 = __esm({
   "src/commands/_all.js"() {
+    init_PrCommand();
+    init_PgCommand();
+    init_PsCommand();
+    init_PcCommand();
+    init_PfCommand();
     init_QqCommand();
     init_JogadoresCommand();
     init_StartbCommand();
@@ -2634,6 +2727,11 @@ var init_all2 = __esm({
       ConferirCommand_default,
       JogadoresCommand_default,
       QqCommand_default,
+      PrCommand_default,
+      PgCommand_default,
+      PsCommand_default,
+      PcCommand_default,
+      PfCommand_default,
       AnunciosCommand_default,
       AvatarCommand_default,
       CharCommand_default,
@@ -3690,7 +3788,7 @@ var init_RankingWatcher = __esm({
       async esvaziarFila() {
         if (this.enviando || !this.fila.length) return;
         if (!this.bot.state.inChat) return;
-        if (this.bot.bingo?.ativo || this.bot.qq?.ativo) return;
+        if (this.bot.bingo?.ativo || this.bot.qq?.ativo || this.bot.pisao?.ativo) return;
         this.enviando = true;
         try {
           const texto = this.fila.shift();
@@ -3821,6 +3919,192 @@ var init_Qq = __esm({
   }
 });
 
+// src/games/Pisao.js
+var Pisao_exports = {};
+__export(Pisao_exports, {
+  Pisao: () => Pisao,
+  TEXTOS_PISAO: () => TEXTOS_PISAO
+});
+import { randomInt as randomInt3 } from "crypto";
+var TEXTOS_PISAO, Pisao;
+var init_Pisao = __esm({
+  "src/games/Pisao.js"() {
+    init_Bingo();
+    TEXTOS_PISAO = {
+      aberto: "Pis\xE3o aberto! Digite *PG para entrar no jogo. Cada um come\xE7a com 3 vidas.",
+      inscritos: "Inscritos no Pis\xE3o ({total}): {nomes}",
+      ninguem: "Ningu\xE9m inscrito no Pis\xE3o ainda. Digite *PG para entrar!",
+      poucos: "O Pis\xE3o precisa de pelo menos 2 jogadores. Digite *PG para entrar!",
+      comecou: "O Pis\xE3o vai come\xE7ar! {total} jogadores com 3 vidas cada. Boa sorte!",
+      rodada: "Rodada {n} ({vivos} vivos)",
+      resumo: "Resumo da rodada {n}: {vivos}",
+      eliminadosLista: "Eliminados: {nomes}",
+      pausa: "Pausa! A pr\xF3xima rodada come\xE7a quando o dono mandar *PC.",
+      pisao: "[NOME] Levou um pis\xE3o na cabe\xE7a. (dazed#)",
+      eliminado: "[NOME] foi pra Baixa da \xC9gua! (banish#)",
+      vencedor: "[NOME] Ganhou 2 pacotes de Cuscuz, e uma Cuscuzera! (maniac#cry2)",
+      cancelado: "O Pis\xE3o foi cancelado."
+    };
+    Pisao = class {
+      constructor(bot2) {
+        this.bot = bot2;
+        this.estado = "parado";
+        this.jogadores = /* @__PURE__ */ new Map();
+        this.timer = null;
+        this.listaTimer = null;
+        this.vidas = 3;
+        this.porRodada = Math.max(1, Number(process.env.PISAO_POR_RODADA) || 3);
+        this.intervaloLista = Math.max(1e3, Number(process.env.PISAO_LISTA_MS) || 1e4);
+        this.passo = Math.max(100, Number(process.env.PISAO_PASSO_MS ?? 1e4));
+        this.rodadaN = 0;
+      }
+      get ativo() {
+        return this.estado !== "parado";
+      }
+      get c() {
+        return this.bot.state.settings?.char || "*";
+      }
+      t(texto) {
+        return texto.replaceAll("*PG", `${this.c}PG`).replaceAll("*PC", `${this.c}PC`);
+      }
+      async falar(texto) {
+        try {
+          await this.bot.sendMessage(texto);
+        } catch (e) {
+          this.bot.logger.error(`Pis\xE3o: falha ao enviar (${e.message})`);
+        }
+      }
+      nomeDe(xatID) {
+        const user = this.bot.state.getUser?.(Number(xatID));
+        return user?.getRegname?.() || Bingo.nomeSemCartela(user?.getNick?.() || "") || String(xatID);
+      }
+      async falarLista(cabecalho, itens) {
+        let atual = cabecalho;
+        for (const item of itens) {
+          const pedaco = (atual === cabecalho ? "" : ", ") + item;
+          if ((atual + pedaco).length > 180 && atual !== cabecalho) {
+            await this.falar(atual + ",");
+            atual = item;
+          } else atual += pedaco;
+        }
+        await this.falar(atual);
+      }
+      async mostrarInscritos() {
+        if (this.estado !== "inscricao") return;
+        const nomes = [...this.jogadores.values()].map((j) => j.nome);
+        if (!nomes.length) return this.falar(this.t(TEXTOS_PISAO.ninguem));
+        await this.falarLista(TEXTOS_PISAO.inscritos.replace("{total}", nomes.length).replace("{nomes}", ""), nomes);
+      }
+      /** *PR */
+      async abrir() {
+        if (this.ativo) return false;
+        this.jogadores = /* @__PURE__ */ new Map();
+        this.rodadaN = 0;
+        this.estado = "inscricao";
+        this.bot.logger.info("Pis\xE3o: inscri\xE7\xF5es abertas.");
+        await this.falar(this.t(TEXTOS_PISAO.aberto));
+        clearInterval(this.listaTimer);
+        this.listaTimer = setInterval(() => this.mostrarInscritos(), this.intervaloLista);
+        return true;
+      }
+      /** *PG */
+      inscrever(xatID) {
+        const id = Number(xatID);
+        if (this.estado !== "inscricao") return this.estado === "jogando" ? "jogando" : "fechado";
+        if (id === Number(this.bot.state.loginInfo?.i)) return "fechado";
+        if (this.jogadores.has(id)) return "ja";
+        this.jogadores.set(id, { nome: this.nomeDe(id), vidas: this.vidas });
+        return "ok";
+      }
+      vivos() {
+        return [...this.jogadores.entries()].filter(([, j]) => j.vidas > 0);
+      }
+      /** *PS */
+      async comecar() {
+        if (this.estado !== "inscricao") return this.estado === "jogando" ? "jogando" : "fechado";
+        if (this.jogadores.size < 2) {
+          await this.falar(this.t(TEXTOS_PISAO.poucos));
+          return "poucos";
+        }
+        clearInterval(this.listaTimer);
+        this.listaTimer = null;
+        this.estado = "jogando";
+        this.bot.logger.info(`Pis\xE3o come\xE7ou com ${this.jogadores.size}: ${[...this.jogadores.values()].map((j) => j.nome).join(", ")}`);
+        await this.falar(TEXTOS_PISAO.comecou.replace("{total}", this.jogadores.size));
+        this.agendar(() => this.rodada(), 3e3);
+        return true;
+      }
+      agendar(fn, ms) {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(fn, ms);
+      }
+      /**
+       * Uma rodada: sorteia até 3 vivos (sempre sobra pelo menos 1 sem pisão,
+       * então nunca são todos eliminados de uma vez) e pisa um por um, a cada 10s.
+       */
+      async rodada() {
+        if (this.estado !== "jogando") return;
+        if (!this.bot.state.inChat) return this.agendar(() => this.rodada(), 2e3);
+        const vivos = this.vivos();
+        if (vivos.length <= 1) return this.terminar();
+        this.rodadaN++;
+        await this.falar(TEXTOS_PISAO.rodada.replace("{n}", this.rodadaN).replace("{vivos}", vivos.length));
+        const bolsa = [...vivos];
+        const alvos = [];
+        const qtd = Math.min(this.porRodada, vivos.length - 1);
+        for (let i = 0; i < qtd; i++) alvos.push(bolsa.splice(randomInt3(bolsa.length), 1)[0]);
+        const pisar = async (i) => {
+          if (this.estado !== "jogando") return;
+          if (i >= alvos.length) {
+            if (this.vivos().length <= 1) return this.terminar();
+            return this.resumo();
+          }
+          const [, j] = alvos[i];
+          j.vidas--;
+          await this.falar((j.vidas > 0 ? TEXTOS_PISAO.pisao : TEXTOS_PISAO.eliminado).replaceAll("[NOME]", j.nome));
+          this.agendar(() => pisar(i + 1), this.passo);
+        };
+        await pisar(0);
+      }
+      /** Fim da rodada: vidas de quem sobrou, eliminados, e pausa até o *PC. */
+      async resumo() {
+        if (this.estado !== "jogando") return;
+        const vivos = this.vivos().map(([, j]) => `${j.nome} (${j.vidas} ${j.vidas === 1 ? "vida" : "vidas"})`);
+        const mortos = [...this.jogadores.values()].filter((j) => j.vidas <= 0).map((j) => j.nome);
+        this.estado = "pausado";
+        await this.falarLista(TEXTOS_PISAO.resumo.replace("{n}", this.rodadaN).replace("{vivos}", ""), vivos);
+        if (mortos.length) await this.falarLista(TEXTOS_PISAO.eliminadosLista.replace("{nomes}", ""), mortos);
+        await this.falar(this.t(TEXTOS_PISAO.pausa));
+      }
+      /** *PC: próxima rodada. */
+      async continuar() {
+        if (this.estado !== "pausado") return false;
+        this.estado = "jogando";
+        await this.rodada();
+        return true;
+      }
+      async terminar() {
+        if (this.estado !== "jogando" && this.estado !== "pausado") return;
+        const [vencedor] = this.vivos();
+        this.estado = "parado";
+        clearTimeout(this.timer);
+        this.bot.logger.info(`Pis\xE3o terminou: vencedor ${vencedor?.[1].nome} em ${this.rodadaN} rodadas.`);
+        if (vencedor) await this.falar(TEXTOS_PISAO.vencedor.replaceAll("[NOME]", vencedor[1].nome));
+      }
+      /** *PF */
+      async cancelar() {
+        if (!this.ativo) return false;
+        clearTimeout(this.timer);
+        clearInterval(this.listaTimer);
+        this.listaTimer = null;
+        this.estado = "parado";
+        await this.falar(TEXTOS_PISAO.cancelado);
+        return true;
+      }
+    };
+  }
+});
+
 // src/index.js
 init_config();
 import { config } from "dotenv";
@@ -3832,6 +4116,7 @@ var { Bot: Bot2 } = await Promise.resolve().then(() => (init_Bot(), Bot_exports)
 var { RankingWatcher: RankingWatcher2 } = await Promise.resolve().then(() => (init_RankingWatcher(), RankingWatcher_exports));
 var { Bingo: Bingo2 } = await Promise.resolve().then(() => (init_Bingo(), Bingo_exports));
 var { Qq: Qq2 } = await Promise.resolve().then(() => (init_Qq(), Qq_exports));
+var { Pisao: Pisao2 } = await Promise.resolve().then(() => (init_Pisao(), Pisao_exports));
 for (const v of ["BOT_USER", "BOT_APIKEY"]) {
   if (!process.env[v]) console.error(`Falta a vari\xE1vel ${v}. Configure-a no painel da hospedagem (ou no .env).`);
 }
@@ -3841,6 +4126,7 @@ await sequelize2.sync();
 var bot = new Bot2();
 bot.bingo = new Bingo2(bot);
 bot.qq = new Qq2(bot);
+bot.pisao = new Pisao2(bot);
 bot.ranking = new RankingWatcher2(bot);
 bot.ranking.iniciar().catch((e) => bot.logger.error(`Ranking: ${e.message}`));
 if (process.env.PORT) {
