@@ -2451,6 +2451,8 @@ var init_jogos = __esm({
       flappy: {
         nome: "Flappy DJ",
         tabela: "fd_ranking",
+        tempo: "best_em",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["flappy", "fd", "flappydj"],
         chave: (r) => r.nome_key,
         detectar(antes, depois) {
@@ -2464,6 +2466,8 @@ var init_jogos = __esm({
       r21: {
         nome: "21",
         tabela: "r21_ranking",
+        tempo: "ultima_vitoria",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["21", "r21", "vinteum", "blackjack"],
         chave: (r) => r.nome_key,
         detectar(antes, depois) {
@@ -2477,6 +2481,8 @@ var init_jogos = __esm({
       mem: {
         nome: "Mem\xF3ria",
         tabela: "mem_ranking",
+        tempo: "melhor_em",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["memoria", "mem\xF3ria", "mem"],
         chave: (r) => r.nome_key,
         detectar(antes, depois) {
@@ -2490,6 +2496,8 @@ var init_jogos = __esm({
       uno: {
         nome: "UNO",
         tabela: "uno_ranking",
+        tempo: "atualizado_em",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["uno"],
         chave: (r) => r.nome_key,
         detectar(antes, depois) {
@@ -2508,6 +2516,8 @@ var init_jogos = __esm({
       sin: {
         nome: "Sinuca",
         tabela: "sin_ranking",
+        tempo: "atualizado_em",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["sinuca", "sin", "bilhar"],
         chave: (r) => r.nome_key,
         // Sinuca tem dois rankings: online e contra a CPU.
@@ -2529,6 +2539,8 @@ var init_jogos = __esm({
       bmb: {
         nome: "Bomber",
         tabela: "bmb_ranking",
+        tempo: "atualizado_em",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["bomber", "bmb", "bomba"],
         chave: (r) => r.nome_key,
         detectar(antes, depois) {
@@ -2554,6 +2566,8 @@ var init_jogos = __esm({
       snk: {
         nome: "Snake Vibe",
         tabela: "snk_ranking",
+        tempo: "atualizado_em",
+        // coluna que muda quando há algo para anunciar
         apelidos: ["snake", "snk", "snakevibe", "cobra"],
         chave: (r) => r.nome_key,
         detectar(antes, depois) {
@@ -3652,6 +3666,10 @@ var init_RankingWatcher = __esm({
         this.enviando = false;
         this.canal = null;
         this.ultimoJoin = 0;
+        this.marca = {};
+        this.checando = false;
+        this.checagem = Math.max(1e3, Number(process.env.RANKING_CHECAGEM_MS) || 2e4);
+        this.reassinarTimer = null;
       }
       /** Liga a escuta. Sem SUPABASE_URL/SUPABASE_KEY o bot roda só como bot normal. */
       async iniciar() {
@@ -3666,6 +3684,7 @@ var init_RankingWatcher = __esm({
         await this.carregarTudo();
         this.assinar();
         setInterval(() => this.vigiarCanal(), 6e4);
+        setInterval(() => this.checar(), this.checagem);
         setInterval(() => this.esvaziarFila(), this.intervalo);
         this.logger.info(`Ranking: ouvindo ${Object.keys(JOGOS).length} jogos. An\xFAncios ${this.ativo ? "ligados" : "desligados"}.`);
       }
@@ -3680,15 +3699,67 @@ var init_RankingWatcher = __esm({
         for (const r of data || []) m.set(jogo.chave(r), r);
         this.cache[id] = m;
         this.pronto[id] = true;
+        this.atualizarMarca(id, data || []);
         return true;
       }
       async carregarTudo() {
         await Promise.all(Object.keys(JOGOS).map((id) => this.carregarTabela(id)));
       }
+      atualizarMarca(id, linhas) {
+        const col = JOGOS[id].tempo;
+        if (!col) return;
+        for (const r of linhas) {
+          const v = r?.[col];
+          if (v && (!this.marca[id] || Date.parse(v) > Date.parse(this.marca[id]))) this.marca[id] = v;
+        }
+      }
+      /**
+       * Pede ao banco só as linhas que mudaram desde a última vista (pela coluna "tempo")
+       * e passa cada uma pela mesma comparação do tempo real. O que o tempo real já
+       * entregou fica igual no cache, então nada é anunciado duas vezes.
+       */
+      async checar() {
+        if (this.checando || !this.sb) return;
+        this.checando = true;
+        let recuperadas = 0;
+        try {
+          for (const [id, jogo] of Object.entries(JOGOS)) {
+            if (!this.pronto[id] || !jogo.tempo) continue;
+            let q = this.sb.from(jogo.tabela).select("*").order(jogo.tempo, { ascending: true }).limit(200);
+            if (this.marca[id]) q = q.gte(jogo.tempo, this.marca[id]);
+            const { data, error } = await q;
+            if (error) {
+              this.logger.error(`Ranking: checagem de ${jogo.tabela} falhou (${error.message}).`);
+              continue;
+            }
+            for (const r of data || []) {
+              const antes = this.cache[id].get(jogo.chave(r));
+              if (antes && JSON.stringify(antes) === JSON.stringify(r)) continue;
+              recuperadas += this.processar(id, { eventType: "UPDATE", new: r }).length;
+            }
+            this.atualizarMarca(id, data || []);
+          }
+        } catch (e) {
+          this.logger.error(`Ranking: checagem falhou (${e.message}).`);
+        } finally {
+          this.checando = false;
+        }
+        if (recuperadas) this.logger.info(`Ranking: ${recuperadas} an\xFAncio(s) recuperado(s) pela checagem (o tempo real n\xE3o avisou).`);
+      }
+      /** Recria o canal do zero alguns segundos depois de uma queda. */
+      reassinarDepois(ms = 5e3) {
+        if (this.reassinarTimer) return;
+        this.reassinarTimer = setTimeout(() => {
+          this.reassinarTimer = null;
+          this.assinar();
+        }, ms);
+      }
       assinar() {
         if (this.canal) {
+          const velho = this.canal;
+          this.canal = null;
           try {
-            this.sb.removeChannel(this.canal);
+            this.sb.removeChannel(velho);
           } catch {
           }
         }
@@ -3697,12 +3768,14 @@ var init_RankingWatcher = __esm({
           canal = canal.on("postgres_changes", { event: "*", schema: "public", table: jogo.tabela }, (p) => this.processar(id, p));
         }
         this.canal = canal.subscribe((status, err) => {
+          if (this.canal !== canal) return;
           if (status === "SUBSCRIBED") {
             this.ultimoJoin = Date.now();
             this.logger.info("Ranking: tempo real conectado.");
             this.carregarTudo();
-          } else if (status !== "CLOSED") {
-            this.logger.error(`Ranking: tempo real ${status}${err ? ` (${err.message || err})` : ""}.`);
+          } else {
+            this.logger.error(`Ranking: tempo real ${status}${err ? ` (${err.message || err})` : ""}. Assinando de novo em 5s.`);
+            this.reassinarDepois();
           }
         });
       }
@@ -3826,7 +3899,8 @@ var init_Qq = __esm({
         this.bot = bot2;
         this.espera = Math.max(0, Number(process.env.QQ_ESPERA_MS ?? 1e4));
         this.ultimo = 0;
-        this.ultimoAlvo = null;
+        this.recentes = [];
+        this.descanso = Math.max(0, Number(process.env.QQ_DESCANSO ?? 3));
         this.baralho = [];
         this.frases = this.carregar();
         this.ignorar = new Set((process.env.QQ_IGNORAR || IGNORAR_PADRAO).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
@@ -3899,13 +3973,19 @@ var init_Qq = __esm({
         if (this.ativo) return { erro: "rodando" };
         const agora = Date.now();
         if (agora - this.ultimo < this.espera) return { erro: "espera", falta: Math.ceil((this.espera - (agora - this.ultimo)) / 1e3) };
-        let candidatos = [...this.bot.state.users || []].filter(([id2, u]) => !this.ehIgnorado(u, id2));
-        if (!candidatos.length) return { erro: "vazio" };
-        if (candidatos.length > 1) candidatos = candidatos.filter(([id2]) => Number(id2) !== this.ultimoAlvo);
+        const online = [...this.bot.state.users || []].filter(([id2, u]) => !this.ehIgnorado(u, id2));
+        if (!online.length) return { erro: "vazio" };
+        let bloqueados = this.recentes.slice(-this.descanso);
+        let candidatos = online.filter(([id2]) => !bloqueados.includes(Number(id2)));
+        while (!candidatos.length && bloqueados.length) {
+          bloqueados = bloqueados.slice(1);
+          candidatos = online.filter(([id2]) => !bloqueados.includes(Number(id2)));
+        }
         const [id, user] = candidatos[randomInt2(candidatos.length)];
         const texto = this.proximaFrase().replaceAll("[NOME]", _Qq.nome(user, id));
         this.ultimo = agora;
-        this.ultimoAlvo = Number(id);
+        this.recentes.push(Number(id));
+        if (this.recentes.length > 10) this.recentes.shift();
         this.alvo = Number(id);
         await this.falar(texto);
         this.timer = setTimeout(async () => {
