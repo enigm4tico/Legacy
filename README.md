@@ -14,8 +14,8 @@ O bot escuta as tabelas de ranking do Supabase em tempo real, pelo mesmo canal q
 | Jogo | Tabela | Quando anuncia |
 |---|---|---|
 | Flappy DJ | `fd_ranking` | novo recorde pessoal (pontos) |
-| 21 | `r21_ranking` | vitória |
-| Memória | `mem_ranking` | novo melhor tempo |
+| RAV Devil | `ldv_ranking` | fechou um mundo (fase 10, 20… 100) |
+| Snake 2 | `sn2_ranking` | novo recorde pessoal (a partir de 100 pontos; mude com `SN2_MINIMO`) |
 | Animales | `anm_ranking` | novo melhor tempo no modo |
 | Sinuca | `sin_ranking` | vitória online ou contra a CPU |
 | Bomber | `bmb_ranking` | pontos ganhos na partida (+ vitória) |
@@ -70,10 +70,10 @@ Não precisa mexer no painel nem rodar SQL: o bot só lê, com a mesma chave pú
 
 | Comando | Quem | O que faz |
 |---|---|---|
-| `!top [jogo] [modo]` | todos | top 5. Ex.: `!top flappy`, `!top 21`, `!top animales 2`, `!top sinuca cpu` |
+| `!top [jogo] [modo]` | todos | top 5. Ex.: `*top flappy`, `*top devil`, `*top snake2`, `*top uno`, `*top sinuca cpu` |
 | `!anuncios on/off` | donos | liga ou desliga os anúncios na hora |
 
-Jogos aceitos: `flappy`, `21`, `memoria`, `animales`, `sinuca`, `bomber`, `snake`.
+Jogos aceitos: `flappy`, `devil`, `snake2`, `uno`, `sinuca`, `bomber`, `snake`.
 
 ## Mensagens
 

@@ -2423,15 +2423,6 @@ var init_StealthCommand = __esm({
 });
 
 // src/ranking/jogos.js
-function fmtTempo(ms) {
-  ms = num(ms);
-  const totalDecimos = Math.round(ms / 100);
-  const min = Math.floor(totalDecimos / 600);
-  const seg = totalDecimos % 600 / 10;
-  const segTxt = seg.toFixed(1).replace(".", ",");
-  if (!min) return `${segTxt}s`;
-  return `${min}:${seg < 10 ? "0" : ""}${segTxt}`;
-}
 function acharJogo(texto) {
   const t = String(texto || "").trim().toLowerCase();
   for (const [id, j] of Object.entries(JOGOS)) {
@@ -2439,14 +2430,14 @@ function acharJogo(texto) {
   }
   return null;
 }
-var num, sobe, fmtNum, fmtVit, melhorouTempo, JOGOS;
+var num, sobe, fmtNum, fmtVit, SN2_MINIMO, JOGOS;
 var init_jogos = __esm({
   "src/ranking/jogos.js"() {
     num = (v) => Number(v) || 0;
     sobe = (antes, depois, campo) => num(depois?.[campo]) > num(antes?.[campo]);
     fmtNum = (n) => num(n).toLocaleString("pt-BR");
     fmtVit = (n) => `${fmtNum(n)} ${num(n) === 1 ? "vit\xF3ria" : "vit\xF3rias"}`;
-    melhorouTempo = (antes, depois) => depois?.melhor_ms != null && (antes?.melhor_ms == null || num(depois.melhor_ms) < num(antes.melhor_ms));
+    SN2_MINIMO = Number(process.env.SN2_MINIMO) || 100;
     JOGOS = {
       flappy: {
         nome: "Flappy DJ",
@@ -2463,35 +2454,41 @@ var init_jogos = __esm({
         ordem: (a, b) => num(b.best) - num(a.best),
         topo: (r) => `${r.nome} ${fmtNum(r.best)}`
       },
-      r21: {
-        nome: "21",
-        tabela: "r21_ranking",
-        tempo: "ultima_vitoria",
+      ldv: {
+        nome: "RAV Devil",
+        tabela: "ldv_ranking",
+        tempo: "atualizado_em",
         // coluna que muda quando há algo para anunciar
-        apelidos: ["21", "r21", "vinteum", "blackjack"],
+        apelidos: ["ravdevil", "devil", "ldv", "leveldevil", "rav devil"],
         chave: (r) => r.nome_key,
+        // Anuncia só quando fecha um mundo (fase 10, 20, ... 100), para não lotar o chat.
         detectar(antes, depois) {
-          if (!sobe(antes, depois, "vitorias")) return [];
-          return [{ msg: "r21_vitoria", vars: { vitorias: fmtVit(depois.vitorias) } }];
+          const a = num(antes?.fase_max), d = num(depois?.fase_max);
+          if (d <= a || Math.floor(d / 10) <= Math.floor(a / 10)) return [];
+          const mundo = Math.floor(d / 10);
+          if (mundo >= 10) return [{ msg: "ldv_zerou", vars: { mortes: fmtNum(depois.mortes) } }];
+          return [{ msg: "ldv_mundo", vars: { mundo: String(mundo), fase: String(d), mortes: fmtNum(depois.mortes) } }];
         },
-        participa: (r) => num(r.vitorias) > 0,
-        ordem: (a, b) => num(b.vitorias) - num(a.vitorias),
-        topo: (r) => `${r.nome} ${fmtNum(r.vitorias)}v`
+        participa: (r) => num(r.fase_max) > 0,
+        // Mesma ordem do site: fase mais alta, depois menos mortes.
+        ordem: (a, b) => num(b.fase_max) - num(a.fase_max) || num(a.mortes) - num(b.mortes),
+        topo: (r) => `${r.nome} fase ${fmtNum(r.fase_max)}`
       },
-      mem: {
-        nome: "Mem\xF3ria",
-        tabela: "mem_ranking",
+      sn2: {
+        nome: "Snake 2",
+        tabela: "sn2_ranking",
         tempo: "melhor_em",
         // coluna que muda quando há algo para anunciar
-        apelidos: ["memoria", "mem\xF3ria", "mem"],
+        apelidos: ["snake2", "sn2", "slither", "snake 2"],
         chave: (r) => r.nome_key,
+        // Novo recorde pessoal, a partir de SN2_MINIMO pontos (partidas curtinhas não lotam o chat).
         detectar(antes, depois) {
-          if (!melhorouTempo(antes, depois)) return [];
-          return [{ msg: "mem_recorde", vars: { tempo: fmtTempo(depois.melhor_ms) } }];
+          if (!sobe(antes, depois, "melhor") || num(depois.melhor) < SN2_MINIMO) return [];
+          return [{ msg: "sn2_recorde", vars: { pontos: fmtNum(depois.melhor) } }];
         },
-        participa: (r) => r.melhor_ms != null,
-        ordem: (a, b) => num(a.melhor_ms) - num(b.melhor_ms),
-        topo: (r) => `${r.nome} ${fmtTempo(r.melhor_ms)}`
+        participa: (r) => num(r.melhor) > 0,
+        ordem: (a, b) => num(b.melhor) - num(a.melhor),
+        topo: (r) => `${r.nome} ${fmtNum(r.melhor)}`
       },
       uno: {
         nome: "UNO",
@@ -2592,13 +2589,15 @@ var init_TopCommand = __esm({
       // Command name
       /**
        * !top [jogo] [modo]  — mostra o top 5 de um jogo do RAV.GAMES.
-       * Ex.: !top flappy · !top 21 · *top uno · !top sinuca cpu
+       * Ex.: *top flappy · *top devil · *top snake2 · *top uno · *top sinuca cpu
        */
       async execute(bot2, xatID, message, from) {
         const rk = bot2.ranking;
         if (!rk?.sb) return bot2.reply("O ranking n\xE3o est\xE1 conectado.", xatID, from);
-        const [jogoTxt, extra] = message.trim().split(/\s+/);
-        const id = acharJogo(jogoTxt || "flappy");
+        let [jogoTxt, extra] = message.trim().split(/\s+/);
+        let id = extra ? acharJogo(`${jogoTxt}${extra}`) : null;
+        if (id) extra = void 0;
+        else id = acharJogo(jogoTxt || "flappy");
         if (!id) {
           const nomes = Object.values(JOGOS).map((j) => j.apelidos[0]).join(", ");
           return bot2.reply(`Jogo n\xE3o encontrado. Use: ${bot2.state.settings.char}top ${nomes}`, xatID, from);
@@ -3633,8 +3632,9 @@ var init_RankingWatcher = __esm({
     init_config();
     MENSAGENS_PADRAO = {
       flappy_recorde: "{nome} fez {pontos} pontos no Flappy DJ! Novo recorde pessoal ({pos}\xBA no ranking)",
-      r21_vitoria: "{nome} fez 21 e venceu! Agora tem {vitorias} no 21 ({pos}\xBA no ranking)",
-      mem_recorde: "{nome} terminou a Mem\xF3ria em {tempo}, novo recorde pessoal ({pos}\xBA no ranking)",
+      ldv_mundo: "{nome} venceu o Mundo {mundo} do RAV Devil! Chegou na fase {fase} com {mortes} mortes ({pos}\xBA no ranking)",
+      ldv_zerou: "{nome} ZEROU o RAV Devil! 100 fases com {mortes} mortes ({pos}\xBA no ranking)",
+      sn2_recorde: "{nome} fez {pontos} pontos no Snake 2! Novo recorde pessoal ({pos}\xBA no ranking)",
       uno_vitoria_pontos: "{nome} venceu no UNO e fez {delta} pontos! Agora tem {vitorias} ({pos}\xBA no ranking)",
       uno_vitoria: "{nome} venceu no UNO! Agora tem {vitorias} ({pos}\xBA no ranking)",
       sin_online: "{nome} venceu uma partida de Sinuca online! {vitorias} online ({pos}\xBA)",
@@ -3670,6 +3670,9 @@ var init_RankingWatcher = __esm({
         this.checando = false;
         this.checagem = Math.max(1e3, Number(process.env.RANKING_CHECAGEM_MS) || 2e4);
         this.reassinarTimer = null;
+        this.avisouFalta = /* @__PURE__ */ new Set();
+        this.tentouFaltaEm = 0;
+        this.faltaMs = Math.max(1e3, Number(process.env.RANKING_FALTA_MS) || 6e4);
       }
       /** Liga a escuta. Sem SUPABASE_URL/SUPABASE_KEY o bot roda só como bot normal. */
       async iniciar() {
@@ -3692,9 +3695,13 @@ var init_RankingWatcher = __esm({
         const jogo = JOGOS[id];
         const { data, error } = await this.sb.from(jogo.tabela).select("*").limit(1e4);
         if (error) {
-          this.logger.error(`Ranking: n\xE3o consegui ler ${jogo.tabela} (${error.message}).`);
+          if (!this.avisouFalta.has(id)) {
+            this.avisouFalta.add(id);
+            this.logger.error(`Ranking: n\xE3o consegui ler ${jogo.tabela} (${error.message}). Os outros jogos seguem normais; tento de novo a cada minuto.`);
+          }
           return false;
         }
+        if (this.avisouFalta.delete(id)) this.logger.info(`Ranking: ${jogo.tabela} dispon\xEDvel agora.`);
         const m = /* @__PURE__ */ new Map();
         for (const r of data || []) m.set(jogo.chave(r), r);
         this.cache[id] = m;
@@ -3723,6 +3730,12 @@ var init_RankingWatcher = __esm({
         this.checando = true;
         let recuperadas = 0;
         try {
+          const faltando = Object.keys(JOGOS).filter((id) => !this.pronto[id]);
+          if (faltando.length && Date.now() - this.tentouFaltaEm > this.faltaMs) {
+            this.tentouFaltaEm = Date.now();
+            const novas = (await Promise.all(faltando.map((id) => this.carregarTabela(id)))).some(Boolean);
+            if (novas) this.assinar();
+          }
           for (const [id, jogo] of Object.entries(JOGOS)) {
             if (!this.pronto[id] || !jogo.tempo) continue;
             let q = this.sb.from(jogo.tabela).select("*").order(jogo.tempo, { ascending: true }).limit(200);
@@ -3764,7 +3777,10 @@ var init_RankingWatcher = __esm({
           }
         }
         let canal = this.sb.channel(`rav-xat-bot-${Date.now()}`);
+        const assinadas = /* @__PURE__ */ new Set();
         for (const [id, jogo] of Object.entries(JOGOS)) {
+          if (!this.pronto[id]) continue;
+          assinadas.add(id);
           canal = canal.on("postgres_changes", { event: "*", schema: "public", table: jogo.tabela }, (p) => this.processar(id, p));
         }
         this.canal = canal.subscribe((status, err) => {
@@ -3772,7 +3788,9 @@ var init_RankingWatcher = __esm({
           if (status === "SUBSCRIBED") {
             this.ultimoJoin = Date.now();
             this.logger.info("Ranking: tempo real conectado.");
-            this.carregarTudo();
+            this.carregarTudo().then(() => {
+              if (this.canal === canal && Object.keys(JOGOS).some((id) => this.pronto[id] && !assinadas.has(id))) this.assinar();
+            });
           } else {
             this.logger.error(`Ranking: tempo real ${status}${err ? ` (${err.message || err})` : ""}. Assinando de novo em 5s.`);
             this.reassinarDepois();
