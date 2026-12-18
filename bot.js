@@ -4220,11 +4220,15 @@ var init_CartelaBingo = __esm({
       static ehBingo(texto) {
         return String(texto).toLowerCase().replace(/[^a-z]/g, "") === "rav";
       }
-      /** Número da cartela no COMEÇO do nick: "1 laura" → 1, "12 zark" → 12. */
+      /**
+       * Número da cartela no COMEÇO do nick, com ou sem separador:
+       * "1 laura" → 1, "12 zark" → 12, "15Jaqueline" → 15.
+       * Só aceita 1 ou 2 dígitos colados: "123 Zark" fica ambíguo e não vale (null).
+       */
       static numeroDoNick(nick) {
         const limpo = String(nick || "").split("##")[0].trim();
-        const m = limpo.match(/^(\d{1,2})(?=[\s._-]|$)/);
-        if (!m) return null;
+        const m = limpo.match(/^(\d+)/);
+        if (!m || m[1].length > 2) return null;
         const n = Number(m[1]);
         return n >= 1 && n <= 30 ? n : null;
       }
