@@ -114,6 +114,27 @@ Cada jogador coloca os 4 números da cartela no próprio nick, por exemplo `F33H
 - Quem não está na rodada e escreve "rav" não pausa o bingo (recebe aviso em PM).
 - Durante o bingo, os anúncios de ranking esperam. Tempo entre números: 5s (variável `BINGO_INTERVALO_MS`).
 
+## Bingo de cartela
+
+Jogo separado do Bingo acima (os dois não rodam ao mesmo tempo). Usa 30 cartelas fixas (5x5, centro livre) guardadas no `cartelas.json`. O número da cartela de cada jogador fica **no começo do nick**, por exemplo `12 Zark` (cartela #12) ou `1 Laura` (cartela #1).
+
+| Comando | Quem | O que faz |
+|---|---|---|
+| `*CS` | donos | começa o jogo e pergunta a modalidade |
+| `*CL` | donos | modalidade linha (qualquer fileira, coluna ou diagonal) e começa a sortear |
+| `*CF` | donos | modalidade cartela cheia (os 24 números, o centro já conta) e começa a sortear |
+| `rav` | jogadores | pede bingo: o bot pausa, lê o número da cartela no nick e dá o resultado alguns segundos depois |
+| `*CC` | donos | depois da pausa, retoma o sorteio |
+| `*CSTOP` | donos | encerra o jogo a qualquer momento |
+
+**Regras:**
+- **Cartela:** lida na hora do "rav", pelo nick atual (número no começo). Sem o número no nick, o bot avisa em PM e não pausa o sorteio.
+- **Só o primeiro "rav" vale:** se chegar outro enquanto ainda está conferindo, recebe aviso em PM para escrever de novo quando o sorteio voltar.
+- **Depois do resultado (bateu ou não), o jogo sempre fica pausado:** só o dono decide com `*CC` (continua) ou `*CSTOP` (encerra) — não tem continuação automática.
+- Tempo entre números: 5s (variável `CARTELA_INTERVALO_MS`). Contagem antes de começar/continuar: 5s (`CARTELA_CONTAGEM_MS`). Espera antes do resultado: 10s (`CARTELA_CONFERIR_MS`).
+- Durante o bingo de cartela, os anúncios de ranking e os outros jogos (Bingo, `*qq`, Pisão) esperam.
+- Para trocar as cartelas, edite o `cartelas.json`: uma lista 5x5 por número de cartela, com `null` no centro (★).
+
 ## *qq (usuário aleatório)
 
 `*qq` sorteia alguém da sala e manda o nome com uma frase do arquivo `frases_qq.json`. Depois o bot conta `3`, `2`, `1`, uma linha por segundo:
